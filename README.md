@@ -12,12 +12,45 @@ The screenshot uses synthetic sessions and Privacy Preview. Toggle **隐私预�
 
 ## Quick start
 
+Use mise to select Node.js 24 from `.node-version`, and Corepack to select
+`pnpm@12.21.0` from `package.json`. With mise activated in your shell and Node
+idiomatic version files enabled, entering this directory selects Node.js 24.
+
+Prepare the tools once from the project directory:
+
 ```bash
-pnpm install          # node 24 LTS (pinned to 24.21.0 via .node-version; fnm --use-on-cd switches automatically); first run compiles better-sqlite3
+mise install node@24
+mise exec -- corepack install       # cache the version declared in package.json
+mise exec -- corepack pnpm --version # initialize the pnpm binary on first use
+```
+
+If this is a new machine without a `pnpm` command, enable the shim for the
+selected Node installation with
+`corepack enable --install-directory "$(dirname "$(mise which node)")" pnpm`.
+An existing shared Corepack entry point needs no changes. Then run:
+
+```bash
+pnpm install          # install dependencies; first run compiles better-sqlite3
 pnpm sync             # scan local session sources into the DB (incremental; first run takes ~1-2 min)
 pnpm build            # build the web frontend (one-time)
 pnpm serve            # start http://127.0.0.1:7420 (with file-watching auto-sync)
 ```
+
+Corepack stores pnpm in a shared user cache. For a consistent cache location and
+non-interactive downloads, add these settings to `~/.zshrc`:
+
+```bash
+export COREPACK_HOME="$HOME/.cache/node/corepack"
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+export COREPACK_DEFAULT_TO_LATEST=0
+```
+
+Keep pnpm version selection in `package.json`; mise only needs to select Node for
+this project. Open a new terminal after changing your shell configuration.
+
+Verify the setup with `node --version`, `command -v pnpm`, and
+`COREPACK_ENABLE_NETWORK=0 pnpm --version`. After the first run, the last command should print `12.21.0`
+using Corepack's cache without a download.
 
 Day-to-day you only need `pnpm serve`: while it runs, new sessions are picked up automatically
 (changes under `~/.claude/projects`, `~/.codex/sessions`, `~/.gemini/tmp`, and the Antigravity transcript directories below are imported after a 2s
