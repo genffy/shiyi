@@ -71,20 +71,21 @@ export function startWatcher(db: ShiYiDb, adapters: LocalSourceAdapter[]) {
     for (const fn of listeners) fn(e);
   };
 
-  const watcher = chokidar.watch(dirs, {
+  // A missing root can signal chokidar's ready event before sibling trees finish discovery.
+  // Give each root its own readiness signal so all existing trees are watched when ready resolves.
+  const watchers = dirs.map((dir) => chokidar.watch(dir, {
     ignoreInitial: true,
     awaitWriteFinish: { stabilityThreshold: 2000, pollInterval: 500 },
     depth: 8,
     ignored: (p: string) => /(^|\/)\.(git|DS_Store)/.test(p) || p.endsWith('.sock'),
-  });
+  }));
 
-  const ready = dirs.length ? new Promise<void>((resolve) => {
-    watcher.on('ready', () => resolve());
-  }) : Promise.resolve();
-
-  watcher.on('add', process).on('change', process).on('error', (err: unknown) => {
-    console.warn(`[watch] ${(err as Error).message}`);
-  });
+  const ready = Promise.all(watchers.map((watcher) => new Promise<void>((resolve) => {
+    watcher.once('ready', resolve);
+    watcher.on('add', process).on('change', process).on('error', (err: unknown) => {
+      console.warn(`[watch] ${(err as Error).message}`);
+    });
+  })));
 
   const polledFiles = adapters.flatMap((a) => a.watchFiles?.() ?? []);
   for (const file of polledFiles) {
@@ -102,7 +103,7 @@ export function startWatcher(db: ShiYiDb, adapters: LocalSourceAdapter[]) {
     },
     async stop() {
       for (const file of polledFiles) fs.unwatchFile(file);
-      await watcher.close();
+      await Promise.all(watchers.map((watcher) => watcher.close()));
     },
   };
 }

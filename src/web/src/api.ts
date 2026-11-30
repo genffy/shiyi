@@ -1,9 +1,10 @@
-export type SourceId = 'claude-code' | 'codex' | 'gemini-cli' | 'zcode' | 'chatgpt' | 'gemini-web' | 'kimi' | 'grok';
+export type SourceId = 'claude-code' | 'codex' | 'gemini-cli' | 'antigravity' | 'zcode' | 'chatgpt' | 'gemini-web' | 'kimi' | 'grok';
 
 export const SOURCE_LABELS: Record<SourceId, string> = {
   'claude-code': 'Claude',
   codex: 'Codex',
   'gemini-cli': 'Gemini CLI',
+  antigravity: 'Antigravity',
   zcode: 'ZCode',
   chatgpt: 'ChatGPT',
   'gemini-web': 'Gemini',
@@ -15,6 +16,7 @@ export const SOURCE_COLORS: Record<SourceId, string> = {
   'claude-code': '#c96442',
   codex: '#7c5cfc',
   'gemini-cli': '#4285f4',
+  antigravity: '#6c5ce7',
   zcode: '#15836a',
   chatgpt: '#10a37f',
   'gemini-web': '#4285f4',
