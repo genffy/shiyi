@@ -42,7 +42,7 @@ pub fn observe(conn: &Connection, o: &Origin<'_>, full: bool) -> Result<bool> {
     Ok(missing.is_some())
 }
 
-pub fn save(conn: &mut Connection, source: &str, s: Session, o: &Origin<'_>) -> Result<()> {
+pub fn save(conn: &mut Connection, source: &str, s: &Session, o: &Origin<'_>) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let id = format!("{source}:{}", s.id);
     let mut old = tx.prepare("SELECT role,content,created_at,thinking,tool_calls_json FROM messages WHERE session_id=? ORDER BY seq")?;

@@ -70,6 +70,10 @@ pnpm exec tsx src/cli/index.ts service status
 pnpm exec tsx src/cli/index.ts service disable
 ```
 
+The native service also checks session file metadata every two seconds for all five enabled local sources. This catches missed notifications, including commits to ZCode’s SQLite WAL and changes to legacy Antigravity archives.
+
+Run `shiyi monitor` in another terminal to see the active agent, native session ID, title and processing stage. The view refreshes every second and keeps the last 20 completed writes, backups or failures from the current daemon process. Press `q` or Ctrl-C to exit. Use `shiyi monitor --once` for a plain snapshot.
+
 The service installs the executable under `SHIYI_HOME/bin` (default `~/.shiyi/bin`). Manual sync and the Web server use the installed collector or the local release build. For isolated testing, run `target/release/shiyid sync --source-home <fixture-home> --db <test-db>` with `SHIYI_HOME` set to a temporary directory. The same binary supports foreground `watch` and `status`. Each database has one collector lock and a private Unix socket.
 
 Codex, Claude Code, Gemini CLI, Antigravity and ZCode are discovered automatically. To pause individual sources, create `~/.shiyi/sync.json` with e.g. `{"disabled_sources":["gemini-cli"]}` and run sync. The list and detail views show confirmed archived or removed sources. Earlier message bodies replaced by an edit are available from the version selector in the session detail.

@@ -18,7 +18,7 @@ export function binary(): string | undefined {
   return [process.env.SHIYID_BIN, installed(), release].find((p): p is string => !!p && fs.existsSync(p));
 }
 
-export async function collector(command: 'status' | 'sync', full = false) {
+export async function collector(command: 'status' | 'sync' | 'activity', full = false) {
   const bin = binary();
   if (!bin) throw new Error('Build the collector with cargo build --release --locked');
   const { stdout } = await exec(bin, [command, ...(full ? ['--full'] : [])]);

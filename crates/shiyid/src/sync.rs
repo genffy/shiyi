@@ -1,3 +1,4 @@
+use crate::activity::{Event, Report};
 use crate::{
     codex, gemini,
     store::{self, Origin},
@@ -12,7 +13,6 @@ use std::{
     path::Path,
     time::UNIX_EPOCH,
 };
-use walkdir::WalkDir;
 
 #[derive(Default, Serialize)]
 pub struct SourceStats {
@@ -33,6 +33,19 @@ pub struct Stats {
     pub failed: usize,
 }
 
+/// Log the failure category without embedding agent-controlled text or a local path.
+pub fn failure_kind(error: &anyhow::Error) -> &'static str {
+    if error.is::<std::io::Error>() || error.is::<walkdir::Error>() {
+        "filesystem"
+    } else if error.is::<serde_json::Error>() {
+        "invalid JSON"
+    } else if error.is::<rusqlite::Error>() {
+        "database"
+    } else {
+        "source data"
+    }
+}
+
 fn fingerprint(m: &Metadata) -> Result<(u64, u64, u64, u128)> {
     Ok((
         m.dev(),
@@ -49,6 +62,7 @@ fn import(
     source: &str,
     archived: bool,
     full: bool,
+    report: &Report,
 ) -> Result<bool> {
     let before = fingerprint(&fs::metadata(file)?)?;
     let o = Origin {
@@ -61,6 +75,18 @@ fn import(
     if store::observe(conn, &o, full)? {
         return Ok(false);
     }
+    let id = match source {
+        "codex" => Some(codex::native_id(file)),
+        "claude-code" => file.file_stem().and_then(|s| s.to_str()).map(String::from),
+        "antigravity" => file
+            .ancestors()
+            .nth(3)
+            .and_then(Path::file_name)
+            .and_then(|s| s.to_str())
+            .map(String::from),
+        _ => None,
+    };
+    report(Event::new(source, "reading", id.as_deref()));
     let input = File::open(file)?;
     ensure!(
         fingerprint(&input.metadata()?)? == before,
@@ -78,17 +104,15 @@ fn import(
         "source changed during parse"
     );
     if let Some(s) = parsed {
-        store::save(conn, source, s, &o)?;
+        report(Event::new(source, "writing", Some(&s.id)).titled(&s.title));
+        store::save(conn, source, &s, &o)?;
+        report(Event::new(source, "saved", Some(&s.id)).titled(&s.title));
         return Ok(true);
     }
     Ok(false)
 }
 
-pub fn run(conn: &mut Connection, home: &Path, full: bool) -> Result<Stats> {
-    let mut stats = Stats::default();
-    let data_home = std::env::var_os("SHIYI_HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| home.join(".shiyi"));
+pub fn disabled_sources(data_home: &Path) -> Result<HashSet<String>> {
     #[derive(Default, serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Config {
@@ -101,25 +125,26 @@ pub fn run(conn: &mut Connection, home: &Path, full: bool) -> Result<Stats> {
     } else {
         Config::default()
     };
+    Ok(config.disabled_sources)
+}
+
+pub fn run(conn: &mut Connection, home: &Path, full: bool, report: &Report) -> Result<Stats> {
+    let mut stats = Stats::default();
+    let data_home = std::env::var_os("SHIYI_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".shiyi"));
+    let disabled_sources = disabled_sources(&data_home)?;
     for name in ["codex", "claude-code", "gemini-cli", "antigravity", "zcode"] {
         stats.sources.insert(
             name.into(),
             SourceStats {
-                paused: config.disabled_sources.contains(name),
+                paused: disabled_sources.contains(name),
                 ..Default::default()
             },
         );
     }
-    for (source, relative, depth, archived) in [
-        ("codex", ".codex/sessions", 6, false),
-        ("codex", ".codex/archived_sessions", 6, true),
-        ("gemini-cli", ".gemini/tmp", 3, false),
-        ("claude-code", ".claude/projects", 2, false),
-        ("antigravity", ".gemini/antigravity/brain", 4, false),
-        ("antigravity", ".gemini/antigravity-cli/brain", 4, false),
-        ("antigravity", ".gemini/antigravity-ide/brain", 4, false),
-    ] {
-        if config.disabled_sources.contains(source) {
+    for &(source, relative, depth, archived) in crate::sources::TRANSCRIPTS {
+        if disabled_sources.contains(source) {
             continue;
         }
         let started = std::time::Instant::now();
@@ -128,79 +153,51 @@ pub fn run(conn: &mut Connection, home: &Path, full: bool) -> Result<Stats> {
         if !root.try_exists()? {
             continue;
         }
+        report(Event::new(source, "scanning", None));
         let mut seen = HashSet::new();
         let failures_before = stats.failed;
-        let entries = WalkDir::new(&root)
-            .max_depth(depth)
-            .into_iter()
-            .filter_entry(|e| {
-                if e.depth() == 0 {
-                    return true;
-                }
-                if source == "codex" {
-                    return !e.file_name().to_string_lossy().starts_with('.');
-                }
-                match source {
-                    "claude-code" => !e.file_name().to_string_lossy().starts_with('.'),
-                    "antigravity" => match e.depth() {
-                        2 => e.file_name() == ".system_generated",
-                        3 => e.file_name() == "logs",
-                        _ => true,
-                    },
-                    _ => e.depth() != 2 || e.file_name() == "chats",
-                }
-            });
-        for entry in entries {
+        for entry in crate::sources::transcripts(&root, source, depth) {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(e) => {
                     stats.failed += 1;
-                    eprintln!("{source}: {e}");
+                    let kind = e.io_error().map(std::io::Error::kind);
+                    eprintln!("{source}: directory scan failed ({kind:?})");
                     continue;
                 }
             };
             let path = entry.path();
-            let allowed = if source == "codex" {
-                path.extension().is_some_and(|s| s == "jsonl")
-            } else if source == "claude-code" {
-                entry.depth() == 2 && path.extension().is_some_and(|s| s == "jsonl")
-            } else if source == "antigravity" {
-                entry.depth() == 4
-                    && match entry.file_name().to_str() {
-                        Some(name @ ("transcript_full.jsonl" | "transcript.jsonl")) => {
-                            let other_name = if name == "transcript_full.jsonl" {
-                                "transcript.jsonl"
-                            } else {
-                                "transcript_full.jsonl"
-                            };
-                            let other = fs::metadata(path.with_file_name(other_name))
-                                .ok()
-                                .filter(|m| m.is_file() && m.len() > 0);
-                            let own = entry.metadata()?;
-                            own.len() > 0
-                                && other.is_none_or(|m| {
-                                    if name == "transcript_full.jsonl" {
-                                        own.modified().ok() >= m.modified().ok()
-                                    } else {
-                                        own.modified().ok() > m.modified().ok()
-                                    }
-                                })
+            if source == "antigravity" {
+                let full = entry.file_name() == "transcript_full.jsonl";
+                let alternate = if full {
+                    "transcript.jsonl"
+                } else {
+                    "transcript_full.jsonl"
+                };
+                let other = fs::metadata(path.with_file_name(alternate))
+                    .ok()
+                    .filter(|m| m.is_file() && m.len() > 0);
+                let own = entry.metadata()?;
+                if own.len() == 0
+                    || other.is_some_and(|m| {
+                        if full {
+                            own.modified().ok() < m.modified().ok()
+                        } else {
+                            own.modified().ok() <= m.modified().ok()
                         }
-                        _ => false,
-                    }
-            } else {
-                entry.depth() == 3 && path.extension().is_some_and(|s| s == "json")
-            };
-            if !entry.file_type().is_file() || !allowed {
-                continue;
+                    })
+                {
+                    continue;
+                }
             }
             seen.insert(path.to_path_buf());
-            match import(conn, &root, path, source, archived, full) {
+            match import(conn, &root, path, source, archived, full, report) {
                 Ok(true) => stats.imported += 1,
                 Ok(false) => stats.skipped += 1,
                 Err(e) => {
                     stats.failed += 1;
-                    eprintln!("{source}: {}: {e:#}", path.display());
+                    report(Event::new(source, "failed", None));
+                    eprintln!("{source}: session import failed ({})", failure_kind(&e));
                 }
             }
         }
@@ -226,13 +223,15 @@ pub fn run(conn: &mut Connection, home: &Path, full: bool) -> Result<Stats> {
         summary.failed += stats.failed - before.2;
         summary.detected |= !seen.is_empty();
     }
-    if !config.disabled_sources.contains("zcode") {
-        let file = home.join(".zcode/cli/db/db.sqlite");
+    if !disabled_sources.contains("zcode") {
+        report(Event::new("zcode", "scanning", None));
+        let file = home.join(crate::sources::ZCODE_DIR).join("db.sqlite");
         let started = std::time::Instant::now();
         let before = (stats.imported, stats.skipped, stats.failed);
-        if let Err(e) = crate::zcode::run(conn, &file, full, &mut stats) {
+        if let Err(e) = crate::zcode::run(conn, &file, full, &mut stats, report) {
             stats.failed += 1;
-            eprintln!("zcode: {e:#}");
+            report(Event::new("zcode", "failed", None));
+            eprintln!("zcode: sync failed ({})", failure_kind(&e));
         }
         let z = stats.sources.get_mut("zcode").expect("registered source");
         z.duration_ms = started.elapsed().as_millis();
@@ -241,8 +240,9 @@ pub fn run(conn: &mut Connection, home: &Path, full: bool) -> Result<Stats> {
         z.failed = stats.failed - before.2;
         z.detected = file.is_file();
     }
-    if !config.disabled_sources.contains("antigravity") {
-        match crate::backup::legacy(home, &data_home.join("backups/antigravity")) {
+    if !disabled_sources.contains("antigravity") {
+        report(Event::new("antigravity", "scanning", None));
+        match crate::backup::legacy(home, &data_home.join("backups/antigravity"), report) {
             Ok(count) => stats.backed_up = count,
             Err(e) => {
                 stats.failed += 1;
@@ -251,7 +251,8 @@ pub fn run(conn: &mut Connection, home: &Path, full: bool) -> Result<Stats> {
                     .get_mut("antigravity")
                     .expect("registered source")
                     .failed += 1;
-                eprintln!("legacy archive: {e:#}");
+                report(Event::new("antigravity", "failed", None));
+                eprintln!("antigravity: archive backup failed ({})", failure_kind(&e));
             }
         }
     }

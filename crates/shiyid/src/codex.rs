@@ -153,12 +153,7 @@ pub fn parse(path: &Path, file: File) -> Result<Option<Session>> {
         .find(|m| !m.content.starts_with("<image"))
         .or_else(|| first_user.into_iter().next())
         .unwrap_or(&messages[0]);
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let id = FILENAME
-        .captures(&stem)
-        .and_then(|c| c.get(1))
-        .map_or(stem.as_ref(), |m| m.as_str())
-        .to_owned();
+    let id = native_id(path);
     Ok(Some(Session {
         id,
         title: truncate(&title.content, 60),
@@ -167,4 +162,13 @@ pub fn parse(path: &Path, file: File) -> Result<Option<Session>> {
         ended: messages.last().and_then(|m| m.created_at.clone()),
         messages,
     }))
+}
+
+pub fn native_id(path: &Path) -> String {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    FILENAME
+        .captures(&stem)
+        .and_then(|c| c.get(1))
+        .map_or(stem.as_ref(), |m| m.as_str())
+        .to_owned()
 }

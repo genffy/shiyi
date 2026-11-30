@@ -1,8 +1,10 @@
+mod activity;
 mod backup;
 mod codex;
 mod daemon;
 mod gemini;
 mod model;
+mod sources;
 mod store;
 mod sync;
 mod transcripts;
@@ -36,6 +38,8 @@ enum Command {
     },
     /// Query the database's active collector.
     Status,
+    /// Read the live activity snapshot.
+    Activity,
 }
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -58,11 +62,18 @@ fn main() -> Result<()> {
             }
             daemon::run(&db, &dir, &home)
         }
-        Command::Status => {
+        cmd @ (Command::Status | Command::Activity) => {
             println!(
                 "{}",
-                daemon::request(&dir, b'?')?
-                    .unwrap_or_else(|| serde_json::json!({"running":false}))
+                daemon::request(
+                    &dir,
+                    if matches!(cmd, Command::Activity) {
+                        b'm'
+                    } else {
+                        b'?'
+                    }
+                )?
+                .unwrap_or_else(|| serde_json::json!({"running":false}))
             );
             Ok(())
         }
@@ -71,7 +82,7 @@ fn main() -> Result<()> {
                 v
             } else {
                 let _lock = daemon::lock(&dir)?;
-                serde_json::to_value(sync::run(&mut store::open(&db)?, &home, full)?)?
+                serde_json::to_value(sync::run(&mut store::open(&db)?, &home, full, &|_| {})?)?
             };
             println!("{stats}");
             ensure!(

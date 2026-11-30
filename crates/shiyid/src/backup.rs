@@ -1,3 +1,4 @@
+use crate::activity::{Event, Report};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs, io,
@@ -7,19 +8,16 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub fn legacy(home: &Path, destination: &Path) -> Result<usize> {
+pub fn legacy(home: &Path, destination: &Path, report: &Report) -> Result<usize> {
     let mut copied = 0;
-    for install in ["antigravity", "antigravity-cli", "antigravity-ide"] {
+    for install in crate::sources::ANTIGRAVITY_INSTALLS {
         let dir = home.join(".gemini").join(install).join("conversations");
         if !dir.try_exists()? {
             continue;
         }
-        for entry in fs::read_dir(dir)? {
+        for entry in crate::sources::legacy_archives(&dir)? {
             let entry = entry?;
             let path = entry.path();
-            if !entry.file_type()?.is_file() || path.extension().is_none_or(|s| s != "pb") {
-                continue;
-            }
             let mut source = fs::File::open(&path)?;
             let before = source.metadata()?;
             if before.len() == 0 {
@@ -33,6 +31,8 @@ pub fn legacy(home: &Path, destination: &Path) -> Result<usize> {
             if dest.try_exists()? {
                 continue;
             }
+            let id = path.file_stem().and_then(|s| s.to_str());
+            report(Event::new("antigravity", "copying", id));
             fs::DirBuilder::new()
                 .mode(0o700)
                 .recursive(true)
@@ -48,6 +48,7 @@ pub fn legacy(home: &Path, destination: &Path) -> Result<usize> {
             );
             temp.as_file().sync_all()?;
             temp.persist(dest)?;
+            report(Event::new("antigravity", "backed_up", id));
             copied += 1;
         }
     }

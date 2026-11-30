@@ -1,3 +1,4 @@
+use crate::activity::{Event, Report};
 use crate::{
     model::{Message, Session, Tool, truncate},
     store::{self, Origin},
@@ -154,7 +155,13 @@ fn parse(
     }))
 }
 
-pub fn run(dest: &mut Connection, path: &Path, full: bool, stats: &mut Stats) -> Result<()> {
+pub fn run(
+    dest: &mut Connection,
+    path: &Path,
+    full: bool,
+    stats: &mut Stats,
+    report: &Report,
+) -> Result<()> {
     if !path.try_exists()? {
         return Ok(());
     }
@@ -165,6 +172,28 @@ pub fn run(dest: &mut Connection, path: &Path, full: bool, stats: &mut Stats) ->
         .prepare("SELECT id FROM session WHERE parent_id IS NULL")?
         .query_map([], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    // Streaming clients can commit message parts before advancing session.time_updated.
+    // Older databases only carry time_created on the child tables.
+    let child_stamp = |table: &str| -> Result<String> {
+        let updated: bool = src.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name='time_updated')",
+            [table],
+            |r| r.get(0),
+        )?;
+        let time = if updated {
+            "COALESCE(time_updated,time_created)"
+        } else {
+            "time_created"
+        };
+        Ok(format!(
+            "SELECT count(*) AS n, COALESCE(max({time}),0) AS t FROM {table} WHERE session_id=?1"
+        ))
+    };
+    let stamp_sql = format!(
+        "SELECT m.n+p.n, max(m.t,p.t) FROM ({}) m CROSS JOIN ({}) p",
+        child_stamp("message")?,
+        child_stamp("part")?
+    );
     for id in rows {
         let read = src.transaction()?;
         let mut row=read.prepare("SELECT title,directory,time_created,time_updated FROM session WHERE id=? AND parent_id IS NULL")?;
@@ -173,20 +202,26 @@ pub fn run(dest: &mut Connection, path: &Path, full: bool, stats: &mut Stats) ->
             continue;
         };
         let updated = row.get::<_, i64>(3)?;
+        let (child_count, child_updated): (u64, i64) =
+            read.query_row(&stamp_sql, [&id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let file = format!("{}#{}", path.display(), id);
         let o = Origin {
             scope: &scope,
             path: &file,
             archived: false,
-            size: 0,
-            nanos: u128::try_from(updated).context("negative source time")? * 1_000_000,
+            size: child_count,
+            nanos: u128::try_from(updated.max(child_updated)).context("negative source time")?
+                * 1_000_000,
         };
         if store::observe(dest, &o, full)? {
             stats.skipped += 1;
             continue;
         }
+        report(Event::new("zcode", "reading", Some(&id)));
         if let Some(s) = parse(&read, id, row.get(0)?, row.get(1)?, row.get(2)?, updated)? {
-            store::save(dest, "zcode", s, &o)?;
+            report(Event::new("zcode", "writing", Some(&s.id)).titled(&s.title));
+            store::save(dest, "zcode", &s, &o)?;
+            report(Event::new("zcode", "saved", Some(&s.id)).titled(&s.title));
             stats.imported += 1;
         } else {
             stats.skipped += 1;

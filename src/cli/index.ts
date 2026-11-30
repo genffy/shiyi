@@ -20,6 +20,13 @@ function localAdapters(): LocalSourceAdapter[] {
   return [new ClaudeCodeAdapter(), new CodexAdapter(), new GeminiCliAdapter(), new AntigravityAdapter(), new ZcodeAdapter()];
 }
 
+program.command('monitor').description('watch current and recent session sync activity')
+  .option('--once', 'print a single snapshot')
+  .action(async (opts: { once?: boolean }) => {
+    const { monitor } = await import('./monitor.js');
+    await monitor(!!opts.once);
+  });
+
 program.command('service <action>').description('manage login startup (enable/status/disable)').action(async (action: string) => {
   console.log(JSON.stringify(await manage(action), null, 2));
 });
@@ -150,4 +157,7 @@ program
     }
   });
 
-program.parseAsync();
+program.parseAsync().catch((error: Error & { stderr?: string }) => {
+  console.error(error.stderr?.trim().split('\n')[0] || error.message);
+  process.exitCode = 1;
+});
