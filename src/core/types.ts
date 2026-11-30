@@ -3,6 +3,7 @@ export type SourceId =
   | 'claude-code'
   | 'codex'
   | 'gemini-cli'
+  | 'antigravity'
   | 'zcode'
   | 'chatgpt'
   | 'gemini-web'
@@ -13,6 +14,7 @@ export const SOURCE_LABELS: Record<SourceId, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   'gemini-cli': 'Gemini CLI',
+  antigravity: 'Antigravity',
   zcode: 'ZCode',
   chatgpt: 'ChatGPT',
   'gemini-web': 'Gemini',
@@ -64,6 +66,8 @@ export interface LocalSourceAdapter {
   syncOnChange?: boolean;
   /** physical files to poll when the source is a database with virtual session paths */
   watchFiles?(): string[];
+  /** Preserve native archives that cannot yet be parsed as conversations. */
+  backupOriginals?(): { copied: number; failed: number };
   listFiles(): LocalSourceFile[];
   /** parse one session file; null when unparseable */
   parseFile(path: string): Promise<CommonSession | null>;

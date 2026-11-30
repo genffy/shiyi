@@ -7,6 +7,7 @@ export interface SourceSyncStats {
   parsed: number;
   skipped: number;
   failed: number;
+  backedUp?: number;
   durationMs: number;
 }
 
@@ -23,6 +24,16 @@ export async function syncLocalSources(
   for (const adapter of adapters) {
     const started = performance.now();
     const stats: SourceSyncStats = { source: adapter.source, files: 0, parsed: 0, skipped: 0, failed: 0, durationMs: 0 };
+    if (adapter.backupOriginals) {
+      try {
+        const backup = adapter.backupOriginals();
+        stats.backedUp = backup.copied;
+        stats.failed += backup.failed;
+      } catch (e) {
+        stats.failed++;
+        console.warn(`[${adapter.source}] backup failed: ${(e as Error).message}`);
+      }
+    }
     let files;
     try {
       files = adapter.listFiles();

@@ -1,6 +1,6 @@
 # shiyi（拾遗）
 
-Centralize the AI chats scattered across every tool you use: local Claude Code / Codex / Gemini CLI / ZCode
+Centralize the AI chats scattered across every tool you use: local Claude Code / Codex / Gemini CLI / Antigravity / ZCode
 sessions sync automatically, ChatGPT / Gemini Web / Kimi / Grok exports import in one command,
 everything is full-text searchable, exportable as Markdown — a personal knowledge base built over time.
 
@@ -20,7 +20,7 @@ pnpm serve            # start http://127.0.0.1:7420 (with file-watching auto-syn
 ```
 
 Day-to-day you only need `pnpm serve`: while it runs, new sessions are picked up automatically
-(changes under `~/.claude/projects`, `~/.codex/sessions`, and `~/.gemini/tmp` are imported after a 2s
+(changes under `~/.claude/projects`, `~/.codex/sessions`, `~/.gemini/tmp`, and the Antigravity transcript directories below are imported after a 2s
 debounce; ZCode's `~/.zcode/cli/db/db.sqlite` is polled every second); cloud export packages dropped
 into `~/.shiyi/inbox/` are processed automatically too.
 
@@ -31,6 +31,7 @@ into `~/.shiyi/inbox/` are processed automatically too.
 | Claude Code | automatic (`~/.claude/projects/`) | uses AI-generated titles; filters tool-result/sidechain noise |
 | Codex | automatic (`~/.codex/sessions/` + `archived_sessions/`) | streaming parse, skips base64 images; filters AGENTS.md/IDE injections |
 | Gemini CLI | automatic (`~/.gemini/tmp/*/chats/`) | |
+| Antigravity | automatic (`~/.gemini/{antigravity,antigravity-ide,antigravity-cli}/brain/*/.system_generated/logs/`) | imports JSONL transcripts, reasoning, and tool-call summaries. Legacy `conversations/*.pb` files are preserved as versioned snapshots under `~/.shiyi/backups/antigravity/` (or `SHIYI_HOME/backups/antigravity/`). Binary-only snapshots require a compatible reader. |
 | ZCode | automatic (`~/.zcode/cli/db/db.sqlite`) | imports top-level visible sessions, text, reasoning and tool-call summaries; source filter shows activity and project analysis |
 | ChatGPT | import the export zip or the extracted conversations.json | Settings → Data Controls → Export data; `shiyi import xxx.zip` (zip or extracted conversations.json both work); `codex.json` inside the export (cloud Codex tasks) is recognized too |
 | Gemini Web | import the Takeout zip | takeout.google.com → select only My Activity → Gemini Apps; `shiyi import takeout.zip` |
@@ -107,7 +108,7 @@ pnpm test              # 47 cases
 pnpm test:coverage     # coverage (core logic ~80%; the web frontend is verified manually in a browser, not unit-tested)
 ```
 
-Coverage: message extraction and noise filtering for the four local adapters (synthetic JSONL/SQLite
+Coverage: message extraction and noise filtering for the five local adapters (synthetic JSONL/SQLite
 fixtures), incremental-sync fingerprint skipping and full rebuild, all cloud import formats
 (including ChatGPT edited branches and Grok multi-format), inbox auto-processing and file moving,
 watcher real-filesystem integration, all Fastify routes (including trigram search and the short-query
