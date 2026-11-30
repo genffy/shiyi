@@ -11,15 +11,12 @@ export interface SourceSyncStats {
   durationMs: number;
 }
 
-/** Incremental sync: compare size/mtime recorded at last import and skip unchanged files; full=true wipes local sources and rebuilds. */
+/** Incremental sync: compare size/mtime recorded at last import and skip unchanged files; full=true reparses available files and retains sessions whose sources have disappeared. */
 export async function syncLocalSources(
   db: ShiYiDb,
   adapters: LocalSourceAdapter[],
   opts: { full?: boolean } = {}
 ): Promise<SourceSyncStats[]> {
-  if (opts.full) {
-    db.db.prepare("DELETE FROM sessions WHERE raw_path IS NOT NULL").run();
-  }
   const all: SourceSyncStats[] = [];
   for (const adapter of adapters) {
     const started = performance.now();
@@ -45,7 +42,7 @@ export async function syncLocalSources(
     }
     stats.files = files.length;
     for (const f of files) {
-      const known = db.getRawFileInfo(adapter.source, f.path);
+      const known = !opts.full && db.getRawFileInfo(adapter.source, f.path);
       if (known && known.raw_size === f.size && known.raw_mtime === f.mtimeMs) {
         stats.skipped++;
         continue;

@@ -30,6 +30,7 @@ export interface ToolCall {
 }
 
 export interface SessionSummary {
+  origin_status?: string | null;
   id: string;
   source: SourceId;
   title: string;
@@ -41,6 +42,7 @@ export interface SessionSummary {
 }
 
 export interface SessionDetail {
+  revisions?: Array<{id:number; saved_at:string; title:string}>;
   session: SessionSummary & { summary: string | null; tags: string | null; created_at: string; updated_at: string };
   messages: Array<{
     seq: number;
@@ -97,8 +99,8 @@ export async function fetchSessions(params: {
   return r.json();
 }
 
-export async function fetchSession(id: string): Promise<SessionDetail> {
-  const r = await fetch(`/api/sessions/${encodeURIComponent(id)}`);
+export async function fetchSession(id: string, revision?: string): Promise<SessionDetail> {
+  const r = await fetch(`/api/sessions/${encodeURIComponent(id)}${revision ? `?revision=${encodeURIComponent(revision)}` : ''}`);
   if (!r.ok) throw new Error(`session ${r.status}`);
   return r.json();
 }

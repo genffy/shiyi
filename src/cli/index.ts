@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { binary, collector, foregroundCollector, manage, nativeSync } from './service.js';
 import path from 'node:path';
 import { Command } from 'commander';
 import { ShiYiDb } from '../core/db.js';
@@ -19,20 +20,23 @@ function localAdapters(): LocalSourceAdapter[] {
   return [new ClaudeCodeAdapter(), new CodexAdapter(), new GeminiCliAdapter(), new AntigravityAdapter(), new ZcodeAdapter()];
 }
 
+program.command('service <action>').description('manage login startup (enable/status/disable)').action(async (action: string) => {
+  console.log(JSON.stringify(await manage(action), null, 2));
+});
+
 program
   .command('sync')
   .description('incrementally sync local session sources (Claude Code / Codex / Gemini CLI / Antigravity / ZCode) and process cloud exports in inbox/')
-  .option('--full', 'ignore incremental state, wipe local sources and reparse everything (use after parser-rule upgrades)')
+  .option('--full', 'reparse available files and retain previously imported sessions (use after parser-rule upgrades)')
   .action(async (opts: { full?: boolean }) => {
     const db = new ShiYiDb();
     try {
-      const stats = await syncLocalSources(db, localAdapters(), { full: opts.full });
+      const stats = binary() ? await nativeSync(opts.full) : await syncLocalSources(db, localAdapters(), { full: opts.full });
       for (const s of stats) {
         const label = SOURCE_LABELS[s.source as SourceId] ?? s.source;
         console.log(
           `${label.padEnd(12)} ${String(s.files).padStart(4)} files  parsed ${s.parsed}  skipped ${s.skipped}` +
-            (s.backedUp ? `  backed up ${s.backedUp}` : '') +
-            (s.failed ? `  failed ${s.failed}` : '') +
+            (s.backedUp ? `  backed up ${s.backedUp}` : '') + (s.failed ? `  failed ${s.failed}` : '') +
             `  (${(s.durationMs / 1000).toFixed(1)}s)`
         );
       }
@@ -87,17 +91,23 @@ program
     const db = new ShiYiDb();
     const adapters = localAdapters();
     let watcher: Awaited<ReturnType<typeof startWatcher>> | null = null;
-    if (opts.watch) {
+    const native = !!binary();
+    if (opts.watch && native) await foregroundCollector();
+    if (opts.watch && !native) {
       watcher = startWatcher(db, adapters);
       console.log('file watching enabled: claude/codex/gemini-cli/antigravity/zcode session changes are imported automatically');
     }
     const app = await buildApp({
       db,
       adapters,
-      watchInfo: () => ({ watching: !!watcher, recent_sync: watcher?.recent.slice(0, 10) ?? [] }),
+      nativeSync: native ? nativeSync : undefined,
+      watchInfo: async () => native ? { watching: (await collector('status')).running } : { watching: !!watcher, recent_sync: watcher?.recent.slice(0, 10) ?? [] },
     });
     const port = Number(opts.port);
     await app.listen({ port, host: '127.0.0.1' });
+    if (watcher) {
+      void watcher.ready.then(() => syncLocalSources(db, adapters)).catch((e) => console.warn('[startup sync]', e));
+    }
     console.log(`shiyi（拾遗）running at http://127.0.0.1:${port}  (database ${dbPath()})`);
   });
 

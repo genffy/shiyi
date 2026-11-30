@@ -36,6 +36,11 @@ function SourceBadge({ source }: { source: SourceId }) {
   );
 }
 
+function OriginStatus({ value }: { value?: string | null }) {
+  const labels: Record<string, string> = { archived: '已归档', deleted: '源头已删除', removed: '源文件已移除' };
+  return value && labels[value] ? <span>{labels[value]}</span> : null;
+}
+
 function PrivateNumber({ value, privacy, metric = false }: { value: number; privacy: boolean; metric?: boolean }) {
   return privacy ? <span className={`redacted ${metric ? 'redacted-metric' : 'redacted-number'}`} aria-label="数值已隐藏" /> : value;
 }
@@ -55,6 +60,7 @@ function SessionItem({
     <div className={`session-item ${active ? 'active' : ''}`} onClick={onClick}>
       <div className="session-item-head">
         <SourceBadge source={s.source} />
+        <OriginStatus value={s.origin_status} />
         <span className="session-item-date">{privacy ? <span className="redacted redacted-date" aria-label="日期已隐藏" /> : fmtDate(s.started_at).slice(0, 10)}</span>
       </div>
       <div className="session-item-title">
@@ -129,7 +135,7 @@ function Thinking({ text, privacy }: { text: string | null; privacy: boolean }) 
   );
 }
 
-function Detail({ detail, loading, error, privacy }: { detail: SessionDetail | null; loading: boolean; error: string | null; privacy: boolean }) {
+function Detail({ detail, loading, error, privacy, revision, onRevision }: { detail: SessionDetail | null; loading: boolean; error: string | null; privacy: boolean; revision: string; onRevision: (value: string) => void }) {
   if (loading) return <div className="detail detail-empty">加载中…</div>;
   if (error) return <div className="detail detail-empty">{error}</div>;
   if (!detail) return <div className="detail detail-empty">← 从左侧选择一个会话</div>;
@@ -140,6 +146,11 @@ function Detail({ detail, loading, error, privacy }: { detail: SessionDetail | n
         <h1>{privacy ? <span className="redacted redacted-heading" aria-label="标题已隐藏" /> : session.title}</h1>
         <div className="detail-meta">
           <SourceBadge source={session.source} />
+          <OriginStatus value={session.origin_status} />
+          {!!detail.revisions?.length && <label>会话版本 <select value={revision} onChange={(event) => onRevision(event.target.value)}>
+            <option value="">当前版本</option>
+            {detail.revisions.map((r) => <option key={r.id} value={r.id}>{privacy ? '历史版本' : r.saved_at + ' UTC'}</option>)}
+          </select></label>}
           {session.project && <span>{privacy ? <span className="redacted redacted-detail-project" aria-label="项目已隐藏" /> : session.project}</span>}
           <span>
             {privacy ? <span className="redacted redacted-detail-date" aria-label="日期已隐藏" /> : `${fmtDate(session.started_at)} ~ ${fmtDate(session.ended_at)}`}
@@ -215,6 +226,7 @@ export default function App() {
   const [items, setItems] = useState<SessionSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [listLoading, setListLoading] = useState(false);
+  const [revision, setRevision] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -294,14 +306,14 @@ export default function App() {
     setDetailLoading(true);
     setDetailError(null);
     setDetail(null);
-    fetchSession(selected)
+    fetchSession(selected, revision)
       .then((d) => !cancelled && setDetail(d))
       .catch((e) => !cancelled && setDetailError(`加载失败: ${e.message}`))
       .finally(() => !cancelled && setDetailLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [selected]);
+  }, [selected, revision]);
 
   const doSync = async () => {
     setSyncing(true);
@@ -378,7 +390,7 @@ export default function App() {
             </div>
           )}
           {items.map((s) => (
-            <SessionItem key={s.id} s={s} active={s.id === selected} privacy={privacy} onClick={() => setSelected(s.id)} />
+            <SessionItem key={s.id} s={s} active={s.id === selected} privacy={privacy} onClick={() => { setRevision(''); setSelected(s.id); }} />
           ))}
           {listLoading && <div className="list-loading">加载中…</div>}
           {!listLoading && items.length < total && (
@@ -387,7 +399,7 @@ export default function App() {
             </button>
           )}
         </aside>
-        <Detail detail={detail} loading={detailLoading} error={detailError} privacy={privacy} />
+        <Detail revision={revision} onRevision={setRevision} detail={detail} loading={detailLoading} error={detailError} privacy={privacy} />
       </div>
     </div>
   );

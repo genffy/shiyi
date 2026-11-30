@@ -4,49 +4,10 @@ import Database from 'better-sqlite3';
 import { dbPath } from './paths.js';
 import { sessionKey, truncate, type CommonSession, type SourceId } from './types.js';
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS sessions (
-  id            TEXT PRIMARY KEY,   -- '<source>:<nativeId>'
-  native_id     TEXT NOT NULL,
-  source        TEXT NOT NULL,
-  title         TEXT NOT NULL,
-  project       TEXT,
-  started_at    TEXT,
-  ended_at      TEXT,
-  message_count INTEGER NOT NULL DEFAULT 0,
-  raw_path      TEXT,
-  raw_size      INTEGER,
-  raw_mtime     INTEGER,
-  summary       TEXT,
-  tags          TEXT,               -- JSON array, filled by LLM in phase 2
-  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-CREATE INDEX IF NOT EXISTS idx_sessions_source_time ON sessions(source, started_at DESC);
-CREATE INDEX IF NOT EXISTS idx_sessions_time ON sessions(started_at DESC);
-
-CREATE TABLE IF NOT EXISTS messages (
-  id              INTEGER PRIMARY KEY AUTOINCREMENT,
-  session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  seq             INTEGER NOT NULL,
-  role            TEXT NOT NULL,    -- user | assistant
-  content         TEXT NOT NULL,
-  thinking        TEXT,             -- model reasoning (collapsed in the UI)
-  tool_calls_json TEXT,
-  created_at      TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, seq);
-
--- full-text index: one row per session, body joins all user/assistant text
-CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
-  session_id UNINDEXED,
-  title,
-  body,
-  tokenize = 'trigram'
-);
-`;
+const SCHEMA = fs.readFileSync(new URL('./sql/schema.sql', import.meta.url), 'utf8');
 
 export interface SessionRow {
+  origin_status?: string | null;
   id: string;
   native_id: string;
   source: SourceId;
@@ -189,7 +150,7 @@ export class ShiYiDb {
     ).c;
     const items = this.db
       .prepare(
-        `SELECT * FROM sessions ${whereSql} ORDER BY COALESCE(started_at, created_at) DESC LIMIT @limit OFFSET @offset`
+        `SELECT sessions.*, (SELECT origin_status FROM session_source_status WHERE session_id=sessions.id) AS origin_status FROM sessions ${whereSql} ORDER BY COALESCE(started_at, created_at) DESC LIMIT @limit OFFSET @offset`
       )
       .all({ ...params, limit, offset }) as SessionRow[];
     return { total, items };
@@ -216,7 +177,7 @@ export class ShiYiDb {
       ).c;
       const items = this.db
         .prepare(
-          `SELECT s.* FROM sessions s
+          `SELECT s.*, (SELECT origin_status FROM session_source_status WHERE session_id=s.id) AS origin_status FROM sessions s
            JOIN sessions_fts f ON f.session_id = s.id
            WHERE (s.title LIKE @like ESCAPE '\\' OR f.body LIKE @like ESCAPE '\\') ${sourceSql}
            ORDER BY COALESCE(s.started_at, s.created_at) DESC LIMIT @limit OFFSET @offset`
@@ -239,7 +200,7 @@ export class ShiYiDb {
     ).c;
     const items = this.db
       .prepare(
-        `SELECT s.*, snippet(sessions_fts, 2, '→', '←', '…', 24) AS snippet
+        `SELECT s.*, (SELECT origin_status FROM session_source_status WHERE session_id=s.id) AS origin_status, snippet(sessions_fts, 2, '→', '←', '…', 24) AS snippet
          FROM sessions s
          JOIN sessions_fts f ON f.session_id = s.id
          WHERE sessions_fts MATCH @match ${sourceSql}
@@ -250,7 +211,7 @@ export class ShiYiDb {
   }
 
   getSession(id: string): SessionRow | undefined {
-    return this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as SessionRow | undefined;
+    return this.db.prepare('SELECT sessions.*, (SELECT origin_status FROM session_source_status WHERE session_id=sessions.id) AS origin_status FROM sessions WHERE id = ?').get(id) as SessionRow | undefined;
   }
 
   getMessages(sessionId: string): MessageRow[] {
