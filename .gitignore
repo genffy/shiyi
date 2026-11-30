@@ -5,8 +5,11 @@ node_modules/
 dist-web/
 coverage/
 
-# ZCode session artifacts
+# Local agent state and session stores
 .zcode/
+/.codex/
+/.claude/
+/.gemini/
 
 # local session data and exports
 .shiyi/
@@ -32,3 +35,6 @@ playwright-report/
 .DS_Store
 *.log
 *.tsbuildinfo
+
+# Rust build output
+/target/

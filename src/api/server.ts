@@ -12,10 +12,11 @@ export interface BuildAppOptions {
   db: ShiYiDb;
   adapters: LocalSourceAdapter[];
   /** extra status surfaced to the frontend (e.g. whether the watcher runs) */
-  watchInfo?: () => Record<string, unknown>;
+  watchInfo?: () => Record<string, unknown> | Promise<Record<string, unknown>>;
+  nativeSync?: () => Promise<unknown>;
 }
 
-export async function buildApp({ db, adapters, watchInfo }: BuildAppOptions) {
+export async function buildApp({ db, adapters, watchInfo, nativeSync }: BuildAppOptions) {
   const app = Fastify({ logger: false });
 
   app.get('/api/stats', async () => {
@@ -24,7 +25,7 @@ export async function buildApp({ db, adapters, watchInfo }: BuildAppOptions) {
     return {
       total,
       sources: counts.map((c) => ({ ...c, label: SOURCE_LABELS[c.source] ?? c.source })),
-      ...(watchInfo ? watchInfo() : {}),
+      ...(watchInfo ? await watchInfo() : {}),
     };
   });
 
@@ -46,6 +47,7 @@ export async function buildApp({ db, adapters, watchInfo }: BuildAppOptions) {
         id: s.id,
         source: s.source,
         title: s.title,
+        origin_status: s.origin_status,
         project: s.project,
         started_at: s.started_at,
         ended_at: s.ended_at,
@@ -59,7 +61,17 @@ export async function buildApp({ db, adapters, watchInfo }: BuildAppOptions) {
     const { id } = req.params as { id: string };
     const session = db.getSession(decodeURIComponent(id));
     if (!session) return reply.code(404).send({ error: 'not found' });
-    const messages = db.getMessages(session.id).map((m) => ({
+    const revisions = db.db.prepare('SELECT id, saved_at, title FROM session_revisions WHERE session_id=? ORDER BY id DESC').all(id);
+    const requested = (req.query as { revision?: string }).revision;
+    let rows = db.getMessages(session.id);
+    if (requested !== undefined) {
+      const revision = db.db.prepare('SELECT title,messages FROM session_revisions WHERE id=? AND session_id=?').get(requested, id) as { title: string; messages: string } | undefined;
+      if (!revision) return reply.code(404).send({ error: 'revision not found' });
+      rows = JSON.parse(revision.messages).map((m: Record<string, unknown>, seq: number) => ({ ...m, seq }));
+      session.title = revision.title;
+      session.message_count = rows.length;
+    }
+    const messages = rows.map((m) => ({
       seq: m.seq,
       role: m.role,
       content: m.content,
@@ -67,10 +79,11 @@ export async function buildApp({ db, adapters, watchInfo }: BuildAppOptions) {
       tool_calls: m.tool_calls_json ? (JSON.parse(m.tool_calls_json) as unknown[]) : [],
       created_at: m.created_at,
     }));
-    return { session, messages };
+    return { session, messages, revisions };
   });
 
   app.post('/api/sync', async () => {
+    if (nativeSync) return { results: await nativeSync() };
     return { results: await syncLocalSources(db, adapters) };
   });
 

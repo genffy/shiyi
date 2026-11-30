@@ -12,17 +12,73 @@ The screenshot uses synthetic sessions and Privacy Preview. Toggle **隐私预�
 
 ## Quick start
 
+Use mise to select Node.js 24 from `.node-version`, and Corepack to select
+`pnpm@12.21.0` from `package.json`. With mise activated in your shell and Node
+idiomatic version files enabled, entering this directory selects Node.js 24.
+
+Prepare the tools once from the project directory:
+
 ```bash
-pnpm install          # node 24 LTS (pinned to 24.21.0 via .node-version; fnm --use-on-cd switches automatically); first run compiles better-sqlite3
+mise install node@24
+mise exec -- corepack install       # cache the version declared in package.json
+mise exec -- corepack pnpm --version # initialize the pnpm binary on first use
+```
+
+If this is a new machine without a `pnpm` command, enable the shim for the
+selected Node installation with
+`corepack enable --install-directory "$(dirname "$(mise which node)")" pnpm`.
+An existing shared Corepack entry point needs no changes. Then run:
+
+```bash
+pnpm install          # install dependencies; first run compiles better-sqlite3
 pnpm sync             # scan local session sources into the DB (incremental; first run takes ~1-2 min)
 pnpm build            # build the web frontend (one-time)
 pnpm serve            # start http://127.0.0.1:7420 (with file-watching auto-sync)
 ```
 
-Day-to-day you only need `pnpm serve`: while it runs, new sessions are picked up automatically
+Corepack stores pnpm in a shared user cache. For a consistent cache location and
+non-interactive downloads, add these settings to `~/.zshrc`:
+
+```bash
+export COREPACK_HOME="$HOME/.cache/node/corepack"
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+export COREPACK_DEFAULT_TO_LATEST=0
+```
+
+Keep pnpm version selection in `package.json`; mise only needs to select Node for
+this project. Open a new terminal after changing your shell configuration.
+
+Verify the setup with `node --version`, `command -v pnpm`, and
+`COREPACK_ENABLE_NETWORK=0 pnpm --version`. After the first run, the last command should print `12.21.0`
+using Corepack's cache without a download.
+
+On startup, `pnpm serve` scans for sessions created while it was offline. While it runs, new sessions are picked up automatically
 (changes under `~/.claude/projects`, `~/.codex/sessions`, `~/.gemini/tmp`, and the Antigravity transcript directories below are imported after a 2s
 debounce; ZCode's `~/.zcode/cli/db/db.sqlite` is polled every second); cloud export packages dropped
 into `~/.shiyi/inbox/` are processed automatically too.
+
+Imported conversations stay searchable after the desktop app archives or deletes its source file, including after `sync --full`. Before deleting a conversation, click **同步** and confirm its latest reply is visible in ShiYi. If the source disappears before the first successful sync, ShiYi can only use an existing backup.
+
+## Native background sync on macOS
+
+Build the native collector with Rust 1.91 or later. Enable the user LaunchAgent once to sync local sessions while the Web server is closed.
+
+```bash
+cargo build --release --locked
+pnpm exec tsx src/cli/index.ts service enable
+pnpm exec tsx src/cli/index.ts service status
+pnpm exec tsx src/cli/index.ts service disable
+```
+
+The native service also checks session file metadata every two seconds for all five enabled local sources. This catches missed notifications, including commits to ZCode’s SQLite WAL and changes to legacy Antigravity archives.
+
+Run `shiyi monitor` in another terminal to see the active agent, native session ID, title and processing stage. The view refreshes every second and keeps the last 20 completed writes, backups or failures from the current daemon process. Press `q` or Ctrl-C to exit. Use `shiyi monitor --once` for a plain snapshot.
+
+The service installs the executable under `SHIYI_HOME/bin` (default `~/.shiyi/bin`). Manual sync and the Web server use the installed collector or the local release build. For isolated testing, run `target/release/shiyid sync --source-home <fixture-home> --db <test-db>` with `SHIYI_HOME` set to a temporary directory. The same binary supports foreground `watch` and `status`. Each database has one collector lock and a private Unix socket.
+
+Codex, Claude Code, Gemini CLI, Antigravity and ZCode are discovered automatically. To pause individual sources, create `~/.shiyi/sync.json` with e.g. `{"disabled_sources":["gemini-cli"]}` and run sync. The list and detail views show confirmed archived or removed sources. Earlier message bodies replaced by an edit are available from the version selector in the session detail.
+
+Run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`. To compare all five Rust parsers with the TypeScript adapters, run `cargo build --locked` followed by `SHIYID_TEST_BIN="$PWD/target/debug/shiyid" pnpm test`.
 
 ## Data sources
 
@@ -43,7 +99,7 @@ Note: in-X Grok and grok.com histories do not fully sync; the userscript path is
 ## Commands
 
 ```bash
-shiyi sync [--full]        # incremental sync of local sources + process inbox/; --full reparses everything
+shiyi sync [--full]        # incremental sync of local sources + process inbox/; --full reparses available files and keeps previously imported sessions
 shiyi import <file|url...> [-s kimi|grok]   # import cloud export files (zip/md/json/jsonl, auto-detected) or share links
 shiyi serve [-p 7420] [--no-watch]      # web UI + file watching
 shiyi export -o <dir> [-s <source>]     # export Markdown (Obsidian-compatible, metadata in frontmatter)
@@ -109,7 +165,7 @@ pnpm test:coverage     # coverage (core logic ~80%; the web frontend is verified
 ```
 
 Coverage: message extraction and noise filtering for the five local adapters (synthetic JSONL/SQLite
-fixtures), incremental-sync fingerprint skipping and full rebuild, all cloud import formats
+fixtures), incremental-sync fingerprint skipping and retention after full sync, all cloud import formats
 (including ChatGPT edited branches and Grok multi-format), inbox auto-processing and file moving,
 watcher real-filesystem integration, all Fastify routes (including trigram search and the short-query
 LIKE fallback), Markdown export format.

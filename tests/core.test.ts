@@ -33,6 +33,7 @@ class FakeAdapter implements LocalSourceAdapter {
   constructor(private file: string) {}
 
   listFiles(): LocalSourceFile[] {
+    if (!fs.existsSync(this.file)) return [];
     const st = fs.statSync(this.file);
     return [{ path: this.file, size: st.size, mtimeMs: st.mtimeMs }];
   }
@@ -83,7 +84,7 @@ describe('sync incremental engine', () => {
     expect(db.getMessages(row.id).map((m) => m.content)).toEqual(['v1 question', 'v1 answer']);
   });
 
-  it('full=true wipes local-source rows and rebuilds', async () => {
+  it('full sync reparses available sources and preserves searchable messages after deletion', async () => {
     const file = tmpPath('s2.jsonl');
     fs.writeFileSync(file, '{"a":1}\n');
     const db = newDb();
@@ -91,7 +92,10 @@ describe('sync incremental engine', () => {
     await syncLocalSources(db, [adapter]);
     const stats = await syncLocalSources(db, [adapter], { full: true });
     expect(stats[0]!.parsed).toBe(1);
-    expect(db.sourceCounts()[0]!.count).toBe(1);
+    fs.unlinkSync(file);
+    await syncLocalSources(db, [adapter], { full: true });
+    expect(db.getMessages('claude-code:fake-1').map((m) => m.content)).toEqual(['v0 question', 'v0 answer']);
+    expect(db.listSessions({ q: 'question' }).total).toBe(1);
   });
 
   it('parse errors count as failed; listFiles errors do not break other sources', async () => {
