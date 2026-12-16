@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { ShiYiDb } from '../core/db.js';
+import { processSessionFiles } from '../core/session-file.js';
+import { inboxDir } from '../core/paths.js';
 import { syncLocalSources } from '../core/sync.js';
 import { SOURCE_LABELS, type LocalSourceAdapter, type SourceId } from '../core/types.js';
 
@@ -31,13 +33,13 @@ export async function buildApp({ db, adapters, watchInfo, nativeSync }: BuildApp
 
   app.get('/api/analytics', async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
-    if (!q['source'] || !VALID_SOURCES.has(q['source'])) return reply.code(400).send({ error: 'valid source required' });
+    if (!q['source'] || (!VALID_SOURCES.has(q['source']) && !db.sourceCounts().some(s => s.source === q['source']))) return reply.code(400).send({ error: 'valid source required' });
     return db.sourceAnalytics(q['source'] as SourceId);
   });
 
   app.get('/api/sessions', async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
-    const source = q['source'] && VALID_SOURCES.has(q['source']) ? (q['source'] as SourceId) : undefined;
+    const source = q['source'] || undefined;
     const limit = Math.max(1, Math.min(Number(q['limit'] ?? 50), 200));
     const offset = Math.max(0, Number(q['offset'] ?? 0) || 0);
     const { total, items } = db.listSessions({ source, q: q['q'], limit, offset });
@@ -59,7 +61,7 @@ export async function buildApp({ db, adapters, watchInfo, nativeSync }: BuildApp
 
   app.get('/api/sessions/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const session = db.getSession(decodeURIComponent(id));
+    const session = db.getSession(id);
     if (!session) return reply.code(404).send({ error: 'not found' });
     const revisions = db.db.prepare('SELECT id, saved_at, title FROM session_revisions WHERE session_id=? ORDER BY id DESC').all(id);
     const requested = (req.query as { revision?: string }).revision;
@@ -84,7 +86,7 @@ export async function buildApp({ db, adapters, watchInfo, nativeSync }: BuildApp
 
   app.post('/api/sync', async () => {
     if (nativeSync) return { results: await nativeSync() };
-    return { results: await syncLocalSources(db, adapters) };
+    return { results: await syncLocalSources(db, adapters), inbox: processSessionFiles(db, inboxDir()) };
   });
 
   // built frontend assets (skipped when absent; vite dev server serves the page instead)

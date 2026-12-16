@@ -50,7 +50,10 @@ program
       const { processInbox } = await import('../core/import.js');
       const outcomes = await processInbox(db);
       for (const o of outcomes) {
-        if (o.error) console.log(`inbox        ${path.basename(o.file)}: ${o.error}`);
+        if (o.error) {
+          console.error(`inbox        ${path.basename(o.file)}: ${o.error}`);
+          if (o.file.endsWith('.shiyi.json')) process.exitCode = 1;
+        }
         else console.log(`inbox        ${path.basename(o.file)} → ${SOURCE_LABELS[o.source!] ?? o.source} imported ${o.sessions} session(s)`);
       }
     } finally {
@@ -94,7 +97,7 @@ program
   .option('--no-watch', 'disable file watching')
   .action(async (opts: { port: string; watch: boolean }) => {
     const { buildApp } = await import('../api/server.js');
-    const { startWatcher } = await import('../core/watcher.js');
+    const { startWatcher, startInboxWatcher } = await import('../core/watcher.js');
     const db = new ShiYiDb();
     const adapters = localAdapters();
     let watcher: Awaited<ReturnType<typeof startWatcher>> | null = null;
@@ -102,6 +105,7 @@ program
     if (opts.watch && native) await foregroundCollector();
     if (opts.watch && !native) {
       watcher = startWatcher(db, adapters);
+      startInboxWatcher(db);
       console.log('file watching enabled: claude/codex/gemini-cli/antigravity/zcode session changes are imported automatically');
     }
     const app = await buildApp({
@@ -143,10 +147,7 @@ program
     const db = new ShiYiDb();
     try {
       const counts = db.sourceCounts();
-      if (!counts.length) {
-        console.log(`database is empty (${dbPath()}), run shiyi sync first`);
-        return;
-      }
+      if (!counts.length) console.log(`database is empty (${dbPath()}), run shiyi sync first`);
       for (const { source, count } of counts) {
         console.log(`${(SOURCE_LABELS[source] ?? source).padEnd(12)} ${count} session(s)`);
       }

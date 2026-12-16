@@ -161,7 +161,7 @@ struct SourceFiles {
 }
 
 impl SourceFiles {
-    fn changed(&mut self, home: &Path, data_home: &Path) -> Result<bool> {
+    fn changed(&mut self, home: &Path, data_home: &Path, inbox: &Path) -> Result<bool> {
         let disabled = sync::disabled_sources(data_home)?;
         let mut next = HashMap::new();
         let mut record = |path: PathBuf, meta: fs::Metadata| {
@@ -176,6 +176,16 @@ impl SourceFiles {
                 ),
             );
         };
+        for path in crate::inbox::files(inbox)?
+            .into_iter()
+            .chain(crate::inbox::files(&inbox.join(".processing"))?)
+        {
+            match fs::symlink_metadata(&path) {
+                Ok(meta) => record(path, meta),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
         let config = data_home.join("sync.json");
         if let Ok(meta) = fs::metadata(&config) {
             record(config, meta);
@@ -292,6 +302,8 @@ pub fn run(db: &Path, dir: &Path, home: &Path) -> Result<()> {
     let data_home = std::env::var_os("SHIYI_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".shiyi"));
+    let inbox = crate::inbox::directory(&data_home);
+    fs::create_dir_all(&inbox)?;
     let mut next_source_check = Instant::now();
     let mut dirty = true;
     let mut polling = false;
@@ -302,7 +314,9 @@ pub fn run(db: &Path, dir: &Path, home: &Path) -> Result<()> {
         let now = Instant::now();
         if now >= next_source_check {
             // Keep the previous snapshot on transient enumeration errors and retry next tick.
-            dirty |= source_files.changed(home, &data_home).unwrap_or(true);
+            dirty |= source_files
+                .changed(home, &data_home, &inbox)
+                .unwrap_or(true);
             next_source_check = now + Duration::from_secs(2);
         }
         if now >= next_discovery {
@@ -326,7 +340,10 @@ pub fn run(db: &Path, dir: &Path, home: &Path) -> Result<()> {
         }
         if dirty && now >= next_sync {
             let last = collect(&mut conn, home, false, &status);
-            dirty = last.get("error").is_some() || last["failed"].as_u64().unwrap_or(0) > 0;
+            // Invalid inbox files are retried on replacement or the periodic reconciliation.
+            let inbox_failures = last["inbox_errors"].as_array().map_or(0, Vec::len) as u64;
+            dirty = last.get("error").is_some()
+                || last["failed"].as_u64().unwrap_or(0) > inbox_failures;
             last_sync = Instant::now();
             next_sync = last_sync + Duration::from_secs(if dirty { 5 } else { 1 });
         }
@@ -362,20 +379,21 @@ mod tests {
         let home = tempfile::tempdir()?;
         let active = home.path().join(".codex/sessions/2026/11/30");
         let archive = home.path().join(".codex/archived_sessions");
+        let inbox = home.path().join("inbox");
         fs::create_dir_all(&active)?;
         fs::create_dir(&archive)?;
         let mut a = File::create(active.join("a.jsonl"))?;
         let mut b = File::create(active.join("b.jsonl"))?;
         let mut files = SourceFiles::default();
-        assert!(files.changed(home.path(), home.path())?);
-        assert!(!files.changed(home.path(), home.path())?);
+        assert!(files.changed(home.path(), home.path(), &inbox)?);
+        assert!(!files.changed(home.path(), home.path(), &inbox)?);
         a.write_all(b"first")?;
-        assert!(files.changed(home.path(), home.path())?);
+        assert!(files.changed(home.path(), home.path(), &inbox)?);
         b.write_all(b"second")?;
-        assert!(files.changed(home.path(), home.path())?);
+        assert!(files.changed(home.path(), home.path(), &inbox)?);
         fs::rename(active.join("a.jsonl"), archive.join("a.jsonl"))?;
-        assert!(files.changed(home.path(), home.path())?);
-        assert!(!files.changed(home.path(), home.path())?);
+        assert!(files.changed(home.path(), home.path(), &inbox)?);
+        assert!(!files.changed(home.path(), home.path(), &inbox)?);
         Ok(())
     }
 
@@ -383,6 +401,7 @@ mod tests {
     fn metadata_checks_each_source_independently_without_watch_events() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let home = tmp.path();
+        let inbox = home.join("inbox");
         let mut files = SourceFiles::default();
         for relative in [
             ".codex/sessions/2026/11/30/a.jsonl",
@@ -398,21 +417,21 @@ mod tests {
             let path = home.join(relative);
             fs::create_dir_all(path.parent().unwrap())?;
             let mut file = File::create(&path)?;
-            assert!(files.changed(home, home)?, "new {relative}");
+            assert!(files.changed(home, home, &inbox)?, "new {relative}");
             file.write_all(b"update")?;
-            assert!(files.changed(home, home)?, "append {relative}");
-            assert!(!files.changed(home, home)?, "unchanged {relative}");
+            assert!(files.changed(home, home, &inbox)?, "append {relative}");
+            assert!(!files.changed(home, home, &inbox)?, "unchanged {relative}");
             fs::remove_file(path)?;
-            assert!(files.changed(home, home)?, "removed {relative}");
+            assert!(files.changed(home, home, &inbox)?, "removed {relative}");
         }
         fs::write(home.join("sync.json"), r#"{"disabled_sources":["zcode"]}"#)?;
-        assert!(files.changed(home, home)?);
+        assert!(files.changed(home, home, &inbox)?);
         fs::write(home.join(".zcode/cli/db/db.sqlite-wal"), "paused")?;
         fs::write(
             home.join(".zcode/cli/db/db.sqlite-shm"),
             "reader bookkeeping",
         )?;
-        assert!(!files.changed(home, home)?);
+        assert!(!files.changed(home, home, &inbox)?);
         Ok(())
     }
 

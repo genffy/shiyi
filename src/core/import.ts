@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isSessionFile, processSessionFiles, readSessionFile } from './session-file.js';
 import { ShiYiDb } from './db.js';
 import { inboxDir } from './paths.js';
 import { parseChatGptCodexJson, parseChatGptJson } from './sources/chatgpt.js';
@@ -162,6 +163,11 @@ export async function importFile(db: ShiYiDb, filePath: string, force?: SourceId
   if (/^https?:\/\//i.test(filePath)) return importFromUrl(db, filePath);
   const outcome: ImportOutcome = { file: filePath, sessions: 0 };
   try {
+    if (isSessionFile(path.basename(filePath))) {
+      const session = readSessionFile(filePath);
+      db.upsertSession(session);
+      return { ...outcome, source: session.source, sessions: 1 };
+    }
     const sessions = isZip(filePath) ? await parseZip(filePath, force) : parsePlainFile(filePath, force);
     if (!sessions.length) {
       outcome.error = 'no sessions recognized (no known export format matched)';
@@ -186,10 +192,10 @@ export async function processInbox(db: ShiYiDb): Promise<ImportOutcome[]> {
   } catch {
     return [];
   }
-  const outcomes: ImportOutcome[] = [];
+  const outcomes = processSessionFiles(db, dir);
   const importedDir = path.join(dir, 'imported');
   for (const f of files) {
-    if (!f.isFile() || f.name.startsWith('.')) continue;
+    if (!f.isFile() || f.name.startsWith('.') || isSessionFile(f.name)) continue;
     const p = path.join(dir, f.name);
     const result = await importFile(db, p);
     outcomes.push(result);

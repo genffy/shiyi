@@ -1,5 +1,8 @@
 import chokidar from 'chokidar';
 import fs from 'node:fs';
+import path from 'node:path';
+import { inboxDir } from './paths.js';
+import { isSessionFile, processSessionFiles } from './session-file.js';
 import { ShiYiDb } from './db.js';
 import { syncLocalSources } from './sync.js';
 import type { LocalSourceAdapter, LocalSourceFile } from './types.js';
@@ -106,4 +109,29 @@ export function startWatcher(db: ShiYiDb, adapters: LocalSourceAdapter[]) {
       await Promise.all(watchers.map((watcher) => watcher.close()));
     },
   };
+}
+
+/** Watch only published snapshots. Scan after watcher registration to cover offline deliveries. */
+export function startInboxWatcher(db: ShiYiDb, directory = inboxDir()) {
+  const dir = path.resolve(directory);
+  fs.mkdirSync(dir, { recursive: true });
+  const scan = () => {
+    try {
+      for (const result of processSessionFiles(db, dir)) {
+        if (result.error) console.warn(`[inbox] ${path.basename(result.file)}: ${result.error}`);
+      }
+    } catch (e) {
+      console.warn('[inbox]', (e as Error).message);
+    }
+  };
+  const watcher = chokidar.watch(dir, {
+    depth: 0,
+    usePolling: true,
+    interval: 500,
+    ignoreInitial: true,
+    ignored: file => file !== dir && !isSessionFile(path.basename(file)),
+  });
+  watcher.on('add', scan).on('change', scan).on('error', e => console.warn('[inbox]', e));
+  const ready = new Promise<void>(resolve => watcher.once('ready', () => { scan(); resolve(); }));
+  return { ready, stop: () => watcher.close() };
 }

@@ -1,25 +1,21 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/api/server.js';
 import { ShiYiDb } from '../src/core/db.js';
 
-const cleanup: string[] = [];
-function newDb(): ShiYiDb {
-  const p = path.join(os.tmpdir(), `shiyi-api-${Date.now()}.db`);
-  const db = new ShiYiDb(p);
-  cleanup.push(p, `${p}-wal`, `${p}-shm`);
-  return db;
-}
-afterEach(() => {
-  for (const p of cleanup.splice(0)) fs.rmSync(p, { force: true });
-});
-
 describe('API', () => {
   // CJK fixtures on purpose: exercise the trigram tokenizer and the <3-char LIKE fallback
-  it('stats / session list / detail / search / sync / 404', async () => {
-    const db = newDb();
+  it('stats / session list / detail / search / sync / 404', async ({ onTestFinished }) => {
+    const inbox = fs.mkdtempSync(path.join(os.tmpdir(), 'shiyi-api-inbox-'));
+    vi.stubEnv('SHIYI_INBOX', inbox);
+    const db = new ShiYiDb(':memory:');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+      db.close();
+      fs.rmSync(inbox, { recursive: true, force: true });
+    });
     db.upsertSession({
       nativeId: 'api-1',
       source: 'claude-code',
@@ -44,6 +40,7 @@ describe('API', () => {
     });
 
     const app = await buildApp({ db, adapters: [] });
+    onTestFinished(() => app.close());
 
     const stats = await app.inject({ method: 'GET', url: '/api/stats' });
     expect(stats.statusCode).toBe(200);
@@ -80,7 +77,7 @@ describe('API', () => {
 
     const sync = await app.inject({ method: 'POST', url: '/api/sync' });
     expect(sync.statusCode).toBe(200);
-    expect(sync.json().results).toEqual([]);
+    expect(sync.json()).toEqual({ results: [], inbox: [] });
 
     const missing = await app.inject({ method: 'GET', url: `/api/sessions/${encodeURIComponent('nope:404')}` });
     expect(missing.statusCode).toBe(404);

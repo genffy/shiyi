@@ -87,7 +87,7 @@ export async function manage(action: string) {
 <plist version="1.0"><dict>
 <key>Label</key><string>${label}</string>
 <key>ProgramArguments</key><array><string>${xml(target)}</string><string>watch</string></array>
-<key>EnvironmentVariables</key><dict><key>SHIYI_HOME</key><string>${xml(path.resolve(shiyiHome()))}</string><key>SHIYI_DB</key><string>${xml(path.resolve(dbPath()))}</string></dict>
+<key>EnvironmentVariables</key><dict><key>SHIYI_HOME</key><string>${xml(path.resolve(shiyiHome()))}</string><key>SHIYI_DB</key><string>${xml(path.resolve(dbPath()))}</string>${process.env.SHIYI_INBOX ? `<key>SHIYI_INBOX</key><string>${xml(path.resolve(process.env.SHIYI_INBOX))}</string>` : ''}</dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>5</integer>
 </dict></plist>\n`;
   const temp = plist() + '.' + randomUUID();

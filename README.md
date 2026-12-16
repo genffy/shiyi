@@ -8,7 +8,7 @@ Imported sessions are stored on your machine (`~/.shiyi/shiyi.db`, SQLite + FTS5
 
 ![shiyi session browser preview (conversation content redacted)](./docs/images/preview.png)
 
-The screenshot uses synthetic sessions and Privacy Preview. Toggle **隐私预览** in the web UI, or open `http://127.0.0.1:7420/?privacy=1`, to replace session text, dates and counts with placeholders before taking a screenshot. This changes the rendered view only; it is not access control.
+The screenshot uses synthetic sessions and Privacy Preview. Toggle **隐私预览** in the web UI, or open `http://127.0.0.1:7420/?privacy=1`, to replace session text, dates and counts with placeholders before taking a screenshot. Preview links open the redacted view. The selected session stays in the current tab’s memory. Local API access is unaffected.
 
 ## Quick start
 
@@ -54,8 +54,9 @@ using Corepack's cache without a download.
 
 On startup, `pnpm serve` scans for sessions created while it was offline. While it runs, new sessions are picked up automatically
 (changes under `~/.claude/projects`, `~/.codex/sessions`, `~/.gemini/tmp`, and the Antigravity transcript directories below are imported after a 2s
-debounce; ZCode's `~/.zcode/cli/db/db.sqlite` is polled every second); cloud export packages dropped
-into `~/.shiyi/inbox/` are processed automatically too.
+debounce; ZCode's `~/.zcode/cli/db/db.sqlite` is polled every second). Drop a complete `*.shiyi.json`
+session into the inbox for automatic import. See the [external session file format](./docs/inbox-session-format.md)
+for required fields, updates and archive behavior. Run `shiyi sync` to process other cloud export packages.
 
 Imported conversations stay searchable after the desktop app archives or deletes its source file, including after `sync --full`. Before deleting a conversation, click **同步** and confirm its latest reply is visible in ShiYi. If the source disappears before the first successful sync, ShiYi can only use an existing backup.
 

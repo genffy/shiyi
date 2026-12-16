@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Markdown, MessageContent } from './MessageContent.js';
+import { locationUrl, readLocation } from './session-location.js';
 import {
   fetchAnalytics,
   fetchSession,
@@ -20,18 +20,11 @@ import {
 
 const PAGE_SIZE = 50;
 
-// content arrives from assorted import channels (including scraped share pages); always sanitize with DOMPurify
-marked.setOptions({ gfm: true, breaks: true });
-
-function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { async: false }));
-}
-
-function SourceBadge({ source }: { source: SourceId }) {
+function SourceBadge({ source, privacy }: { source: SourceId; privacy: boolean }) {
   const color = SOURCE_COLORS[source] ?? '#888';
   return (
     <span className="badge" style={{ color, borderColor: color + '55', background: color + '14' }}>
-      {SOURCE_LABELS[source] ?? source}
+      {SOURCE_LABELS[source] ?? (privacy ? '其他来源' : source)}
     </span>
   );
 }
@@ -49,17 +42,27 @@ function SessionItem({
   s,
   active,
   privacy,
+  href,
   onClick,
 }: {
   s: SessionSummary;
   active: boolean;
   privacy: boolean;
+  href: string;
   onClick: () => void;
 }) {
+  const ref = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (active) ref.current?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
   return (
-    <div className={`session-item ${active ? 'active' : ''}`} onClick={onClick}>
+    <a ref={ref} href={href} aria-current={active ? 'page' : undefined} className={`session-item ${active ? 'active' : ''}`} onClick={event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      onClick();
+    }}>
       <div className="session-item-head">
-        <SourceBadge source={s.source} />
+        <SourceBadge source={s.source} privacy={privacy} />
         <OriginStatus value={s.origin_status} />
         <span className="session-item-date">{privacy ? <span className="redacted redacted-date" aria-label="日期已隐藏" /> : fmtDate(s.started_at).slice(0, 10)}</span>
       </div>
@@ -75,7 +78,7 @@ function SessionItem({
         </span>}
         <span><PrivateNumber value={s.message_count} privacy={privacy} /> 条</span>
       </div>
-    </div>
+    </a>
   );
 }
 
@@ -104,7 +107,6 @@ function ToolCalls({ calls, privacy }: { calls: { name: string; brief: string }[
 }
 
 function MessageView({ m, privacy }: { m: SessionDetail['messages'][number]; privacy: boolean }) {
-  const html = useMemo(() => privacy ? '' : renderMarkdown(m.content), [m.content, privacy]);
   return (
     <div className={`msg msg-${m.role}`}>
       <div className="msg-role">{m.role === 'user' ? '我' : 'AI'}</div>
@@ -112,7 +114,7 @@ function MessageView({ m, privacy }: { m: SessionDetail['messages'][number]; pri
         <Thinking text={m.thinking} privacy={privacy} />
         {privacy ? <div className="msg-text redacted-message" aria-label="消息内容已隐藏">
           <span /><span />
-        </div> : <div className="msg-text md" dangerouslySetInnerHTML={{ __html: html }} />}
+        </div> : <div className="msg-text"><MessageContent text={m.content} /></div>}
         <ToolCalls calls={m.tool_calls ?? []} privacy={privacy} />
       </div>
     </div>
@@ -122,7 +124,6 @@ function MessageView({ m, privacy }: { m: SessionDetail['messages'][number]; pri
 /** model reasoning: collapsed by default, same interaction as tool calls */
 function Thinking({ text, privacy }: { text: string | null; privacy: boolean }) {
   const [open, setOpen] = useState(false);
-  const html = useMemo(() => (text && !privacy ? renderMarkdown(text) : ''), [text, privacy]);
   if (!text) return null;
   return (
     <div className={`thinking ${open ? 'open' : ''}`}>
@@ -130,9 +131,31 @@ function Thinking({ text, privacy }: { text: string | null; privacy: boolean }) 
         {open ? '▾' : '▸'} 思考过程
       </button>
       {open && (privacy ? <div className="thinking-body redacted-message" aria-label="思考内容已隐藏"><span /><span /></div>
-        : <div className="thinking-body md" dangerouslySetInnerHTML={{ __html: html }} />)}
+        : <div className="thinking-body"><Markdown text={text} /></div>)}
     </div>
   );
+}
+
+function ShareLink({ privacy }: { privacy: boolean }) {
+  const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
+  useEffect(() => {
+    if (status !== 'copied') return;
+    const timeout = setTimeout(() => setStatus('idle'), 1800);
+    return () => clearTimeout(timeout);
+  }, [status]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setStatus('copied');
+    } catch {
+      setStatus('manual');
+    }
+  };
+  return <div className="share-link">
+    <button className="text-action" onClick={copy}>{status === 'copied' ? '已复制' : privacy ? '复制预览链接' : '复制会话链接'}</button>
+    {status === 'manual' && <input aria-label={privacy ? '可复制的预览链接' : '可复制的会话链接'} readOnly value={window.location.href}
+      ref={input => { input?.select(); }} />}
+  </div>;
 }
 
 function Detail({ detail, loading, error, privacy, revision, onRevision }: { detail: SessionDetail | null; loading: boolean; error: string | null; privacy: boolean; revision: string; onRevision: (value: string) => void }) {
@@ -145,7 +168,7 @@ function Detail({ detail, loading, error, privacy, revision, onRevision }: { det
       <div className="detail-header">
         <h1>{privacy ? <span className="redacted redacted-heading" aria-label="标题已隐藏" /> : session.title}</h1>
         <div className="detail-meta">
-          <SourceBadge source={session.source} />
+          <SourceBadge source={session.source} privacy={privacy} />
           <OriginStatus value={session.origin_status} />
           {!!detail.revisions?.length && <label>会话版本 <select value={revision} onChange={(event) => onRevision(event.target.value)}>
             <option value="">当前版本</option>
@@ -156,6 +179,7 @@ function Detail({ detail, loading, error, privacy, revision, onRevision }: { det
             {privacy ? <span className="redacted redacted-detail-date" aria-label="日期已隐藏" /> : `${fmtDate(session.started_at)} ~ ${fmtDate(session.ended_at)}`}
           </span>
           <span><PrivateNumber value={messages.length} privacy={privacy} /> 条消息</span>
+          <ShareLink privacy={privacy} />
         </div>
       </div>
       <div className="detail-messages">
@@ -217,17 +241,29 @@ function ZcodeAnalysis({ data, privacy }: { data: SourceAnalytics; privacy: bool
 }
 
 export default function App() {
-  const [privacy, setPrivacy] = useState(() => new URLSearchParams(window.location.search).get('privacy') === '1');
+  const [location, setLocation] = useState(readLocation);
+  const { privacy, source, selected, revision } = location;
+  // Older preview links may carry a selection. Keep it in memory and scrub the address before paint.
+  useLayoutEffect(() => {
+    if (location.privacy) {
+      const href = locationUrl(location);
+      if (href !== window.location.href) window.history.replaceState(null, '', href);
+    }
+  }, [location]);
+  const navigate = (patch: Partial<typeof location>, replace = false) => {
+    const next = { ...location, ...patch };
+    const href = locationUrl(next);
+    if (href !== window.location.href) window.history[replace ? 'replaceState' : 'pushState'](null, '', href);
+    setLocation(next);
+  };
+  const selectSource = (source: SourceId | null) => navigate({ source, selected: null, revision: '' });
   const [stats, setStats] = useState<Stats | null>(null);
   const [zcodeAnalysis, setZcodeAnalysis] = useState<SourceAnalytics | null>(null);
-  const [source, setSource] = useState<SourceId | null>(null);
   const [q, setQ] = useState('');
   const [qInput, setQInput] = useState('');
   const [items, setItems] = useState<SessionSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [listLoading, setListLoading] = useState(false);
-  const [revision, setRevision] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -258,11 +294,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const url = new URL(window.location.href);
-    if (privacy) url.searchParams.set('privacy', '1');
-    else url.searchParams.delete('privacy');
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-  }, [privacy]);
+    const restore = () => setLocation(readLocation());
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
 
   useEffect(() => {
     if (source !== 'zcode') return;
@@ -300,6 +335,8 @@ export default function App() {
   useEffect(() => {
     if (!selected) {
       setDetail(null);
+      setDetailError(null);
+      setDetailLoading(false);
       return;
     }
     let cancelled = false;
@@ -333,6 +370,10 @@ export default function App() {
   };
 
   const sources = stats?.sources ?? [];
+  // Deep links may select a session beyond the first page. Keep pagination offsets based on fetched rows.
+  const pinned = detail?.session;
+  const visibleItems = pinned && pinned.id === selected && !q && (!source || pinned.source === source)
+    && !items.some(item => item.id === pinned.id) ? [pinned, ...items] : items;
 
   return (
     <div className="app">
@@ -354,7 +395,7 @@ export default function App() {
             </span>
           )}
           <label className="privacy-control">
-            <input type="checkbox" checked={privacy} onChange={(e) => setPrivacy(e.target.checked)} />
+            <input type="checkbox" checked={privacy} onChange={(e) => navigate({ privacy: e.target.checked }, true)} />
             <span className="privacy-track" aria-hidden="true" />
             <span>隐私预览</span>
           </label>
@@ -365,17 +406,17 @@ export default function App() {
       </header>
 
       <div className="filters">
-        <button className={`chip ${source === null ? 'on' : ''}`} onClick={() => setSource(null)}>
+        <button className={`chip ${source === null ? 'on' : ''}`} onClick={() => selectSource(null)}>
           全部 {stats && <PrivateNumber value={stats.total} privacy={privacy} />}
         </button>
         {sources.map(({ source: s, count, label }) => (
           <button
             key={s}
             className={`chip ${source === s ? 'on' : ''}`}
-            style={source === s ? { borderColor: SOURCE_COLORS[s], color: SOURCE_COLORS[s] } : undefined}
-            onClick={() => setSource(source === s ? null : s)}
+            style={source === s ? { borderColor: SOURCE_COLORS[s] ?? '#d0d0cb', color: SOURCE_COLORS[s] ?? '#fff' } : undefined}
+            onClick={() => selectSource(source === s ? null : s)}
           >
-            {label} <PrivateNumber value={count} privacy={privacy} />
+            {privacy && !SOURCE_LABELS[s] ? '其他来源' : label} <PrivateNumber value={count} privacy={privacy} />
           </button>
         ))}
       </div>
@@ -384,13 +425,13 @@ export default function App() {
 
       <div className="main">
         <aside className="list">
-          {items.length === 0 && !listLoading && (
+          {visibleItems.length === 0 && !listLoading && (
             <div className="list-empty">
-              {q ? `没有匹配「${q}」的会话` : stats?.total ? '该来源暂无会话' : '还没有数据，点击右上角「同步」或运行 shiyi sync'}
+              {q ? (privacy ? '没有匹配的会话' : `没有匹配「${q}」的会话`) : stats?.total ? '该来源暂无会话' : '还没有数据，点击右上角「同步」或运行 shiyi sync'}
             </div>
           )}
-          {items.map((s) => (
-            <SessionItem key={s.id} s={s} active={s.id === selected} privacy={privacy} onClick={() => { setRevision(''); setSelected(s.id); }} />
+          {visibleItems.map((s) => (
+            <SessionItem key={s.id} s={s} active={s.id === selected} privacy={privacy} href={locationUrl({ ...location, selected: s.id, revision: '' })} onClick={() => navigate({ selected: s.id, revision: '' })} />
           ))}
           {listLoading && <div className="list-loading">加载中…</div>}
           {!listLoading && items.length < total && (
@@ -399,7 +440,7 @@ export default function App() {
             </button>
           )}
         </aside>
-        <Detail revision={revision} onRevision={setRevision} detail={detail} loading={detailLoading} error={detailError} privacy={privacy} />
+        <Detail revision={revision} onRevision={value => navigate({ revision: value })} detail={detail} loading={detailLoading} error={detailError} privacy={privacy} />
       </div>
     </div>
   );

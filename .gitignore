@@ -7,12 +7,13 @@ coverage/
 
 # Local agent state and session stores
 .zcode/
-/.codex/
-/.claude/
-/.gemini/
+.codex/
+.claude/
+.gemini/
 
 # local session data and exports
 .shiyi/
+*.shiyi.json
 *.db
 *.db-*
 *.sqlite

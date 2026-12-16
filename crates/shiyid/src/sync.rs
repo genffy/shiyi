@@ -25,6 +25,8 @@ pub struct SourceStats {
 }
 #[derive(Default, Serialize)]
 pub struct Stats {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inbox_errors: Vec<String>,
     pub sources: BTreeMap<String, SourceStats>,
     pub finished_at: Option<String>,
     pub backed_up: usize,
@@ -256,6 +258,7 @@ pub fn run(conn: &mut Connection, home: &Path, full: bool, report: &Report) -> R
             }
         }
     }
+    crate::inbox::process(conn, &crate::inbox::directory(&data_home), &mut stats)?;
     stats.finished_at =
         Some(chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).to_rfc3339());
     Ok(stats)

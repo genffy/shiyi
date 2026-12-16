@@ -52,7 +52,9 @@ it.skipIf(!binary)('native import matches the five TypeScript adapters in a shar
     const sources = [[new ClaudeCodeAdapter(),claude],[new CodexAdapter(),codex],[new GeminiCliAdapter(),gemini],
       [new AntigravityAdapter(),ag],[new ZcodeAdapter(zfile),zfile+'#z']] as const;
     for (const [adapter,file] of sources) ts.upsertSession((await adapter.parseFile(file))!);
-    execFileSync(binary!,['sync','--source-home',root,'--db',db],{env:{...process.env,SHIYI_HOME:path.join(root,'shiyi')}});
+    const env = { ...process.env, SHIYI_HOME: path.join(root, 'shiyi'), SHIYI_INBOX: path.join(root, 'shiyi', 'inbox') };
+    const sync = () => execFileSync(binary!, ['sync', '--source-home', root, '--db', db], { env });
+    sync();
     const native = new ShiYiDb(db);
     try {
       for (const sql of [
@@ -64,7 +66,6 @@ it.skipIf(!binary)('native import matches the five TypeScript adapters in a shar
       try {
         // A hidden child session remains in the source table.
         source.prepare("UPDATE session SET parent_id='parent' WHERE id='z'").run();
-        const sync = () => execFileSync(binary!, ['sync','--source-home',root,'--db',db], {env:{...process.env,SHIYI_HOME:path.join(root,'shiyi')}});
         sync();
         expect(native.getSession('zcode:z')?.origin_status).toBe('present');
         source.prepare("DELETE FROM session WHERE id='z'").run();
