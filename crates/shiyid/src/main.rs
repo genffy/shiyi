@@ -3,6 +3,7 @@ mod backup;
 mod codex;
 mod daemon;
 mod gemini;
+mod inbox;
 mod model;
 mod sources;
 mod store;
@@ -85,6 +86,11 @@ fn main() -> Result<()> {
                 serde_json::to_value(sync::run(&mut store::open(&db)?, &home, full, &|_| {})?)?
             };
             println!("{stats}");
+            if let Some(errors) = stats["inbox_errors"].as_array() {
+                for error in errors.iter().filter_map(|e| e.as_str()) {
+                    eprintln!("inbox: {error}");
+                }
+            }
             ensure!(
                 stats["failed"].as_u64() == Some(0),
                 "some sources could not be synced"

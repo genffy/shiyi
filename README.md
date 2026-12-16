@@ -54,8 +54,9 @@ using Corepack's cache without a download.
 
 On startup, `pnpm serve` scans for sessions created while it was offline. While it runs, new sessions are picked up automatically
 (changes under `~/.claude/projects`, `~/.codex/sessions`, `~/.gemini/tmp`, and the Antigravity transcript directories below are imported after a 2s
-debounce; ZCode's `~/.zcode/cli/db/db.sqlite` is polled every second); cloud export packages dropped
-into `~/.shiyi/inbox/` are processed automatically too.
+debounce; ZCode's `~/.zcode/cli/db/db.sqlite` is polled every second). Drop a complete `*.shiyi.json`
+session into the inbox for automatic import. See the [external session file format](./docs/inbox-session-format.md)
+for required fields, updates and archive behavior. Run `shiyi sync` to process other cloud export packages.
 
 Imported conversations stay searchable after the desktop app archives or deletes its source file, including after `sync --full`. Before deleting a conversation, click **同步** and confirm its latest reply is visible in ShiYi. If the source disappears before the first successful sync, ShiYi can only use an existing backup.
 

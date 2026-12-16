@@ -1,10 +1,8 @@
-import { SOURCE_LABELS, type SourceId } from './api.js';
-
 export function readLocation() {
   const params = new URLSearchParams(window.location.search);
   const source = params.get('source');
   return {
-    source: source && Object.hasOwn(SOURCE_LABELS, source) ? source as SourceId : null,
+    source: source || null,
     selected: params.get('session'),
     revision: params.get('revision') ?? '',
     privacy: params.get('privacy') === '1',

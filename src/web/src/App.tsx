@@ -407,7 +407,7 @@ export default function App() {
           <button
             key={s}
             className={`chip ${source === s ? 'on' : ''}`}
-            style={source === s ? { borderColor: SOURCE_COLORS[s], color: SOURCE_COLORS[s] } : undefined}
+            style={source === s ? { borderColor: SOURCE_COLORS[s] ?? '#d0d0cb', color: SOURCE_COLORS[s] ?? '#fff' } : undefined}
             onClick={() => selectSource(source === s ? null : s)}
           >
             {label} <PrivateNumber value={count} privacy={privacy} />

@@ -43,6 +43,19 @@ pub fn observe(conn: &Connection, o: &Origin<'_>, full: bool) -> Result<bool> {
 }
 
 pub fn save(conn: &mut Connection, source: &str, s: &Session, o: &Origin<'_>) -> Result<()> {
+    save_session(conn, source, s, Some(o))
+}
+
+pub fn save_external(conn: &mut Connection, source: &str, session: &Session) -> Result<()> {
+    save_session(conn, source, session, None)
+}
+
+fn save_session(
+    conn: &mut Connection,
+    source: &str,
+    s: &Session,
+    origin: Option<&Origin<'_>>,
+) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let id = format!("{source}:{}", s.id);
     let mut old = tx.prepare("SELECT role,content,created_at,thinking,tool_calls_json FROM messages WHERE session_id=? ORDER BY seq")?;
@@ -70,7 +83,7 @@ pub fn save(conn: &mut Connection, source: &str, s: &Session, o: &Origin<'_>) ->
        VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,project=excluded.project,started_at=excluded.started_at,
        ended_at=excluded.ended_at,message_count=excluded.message_count,raw_path=excluded.raw_path,raw_size=excluded.raw_size,
        raw_mtime=excluded.raw_mtime,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-       params![id,s.id,source,s.title,s.project,s.started,s.ended,s.messages.len(),o.path,o.size,o.nanos as f64 / 1_000_000.0])?;
+       params![id,s.id,source,s.title,s.project,s.started,s.ended,s.messages.len(),origin.map(|o| o.path),origin.map(|o| o.size),origin.map(|o| o.nanos as f64 / 1_000_000.0)])?;
     let offset = if is_append {
         previous.len()
     } else {
@@ -106,9 +119,11 @@ pub fn save(conn: &mut Connection, source: &str, s: &Session, o: &Origin<'_>) ->
         "INSERT INTO sessions_fts(session_id,title,body) VALUES(?,?,?)",
         params![id, s.title, body],
     )?;
-    tx.execute("INSERT INTO session_origins(session_id,path,scope,archived,size,mtime_ns) VALUES(?,?,?,?,?,?)
+    if let Some(o) = origin {
+        tx.execute("INSERT INTO session_origins(session_id,path,scope,archived,size,mtime_ns) VALUES(?,?,?,?,?,?)
         ON CONFLICT(session_id,path) DO UPDATE SET scope=excluded.scope,archived=excluded.archived,size=excluded.size,mtime_ns=excluded.mtime_ns,missing_since=NULL,removed=0",
         params![id,o.path,o.scope,o.archived,o.size,o.nanos.to_string()])?;
+    }
     tx.commit()?;
     Ok(())
 }

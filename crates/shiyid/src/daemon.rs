@@ -176,6 +176,17 @@ impl SourceFiles {
                 ),
             );
         };
+        let inbox = crate::inbox::directory(data_home);
+        for path in crate::inbox::files(&inbox)?
+            .into_iter()
+            .chain(crate::inbox::files(&inbox.join(".processing"))?)
+        {
+            match fs::symlink_metadata(&path) {
+                Ok(meta) => record(path, meta),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
         let config = data_home.join("sync.json");
         if let Ok(meta) = fs::metadata(&config) {
             record(config, meta);
@@ -292,6 +303,7 @@ pub fn run(db: &Path, dir: &Path, home: &Path) -> Result<()> {
     let data_home = std::env::var_os("SHIYI_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".shiyi"));
+    fs::create_dir_all(crate::inbox::directory(&data_home))?;
     let mut next_source_check = Instant::now();
     let mut dirty = true;
     let mut polling = false;
@@ -326,7 +338,10 @@ pub fn run(db: &Path, dir: &Path, home: &Path) -> Result<()> {
         }
         if dirty && now >= next_sync {
             let last = collect(&mut conn, home, false, &status);
-            dirty = last.get("error").is_some() || last["failed"].as_u64().unwrap_or(0) > 0;
+            // Invalid inbox files are retried on replacement or the periodic reconciliation.
+            let inbox_failures = last["inbox_errors"].as_array().map_or(0, Vec::len) as u64;
+            dirty = last.get("error").is_some()
+                || last["failed"].as_u64().unwrap_or(0) > inbox_failures;
             last_sync = Instant::now();
             next_sync = last_sync + Duration::from_secs(if dirty { 5 } else { 1 });
         }

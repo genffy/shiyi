@@ -106,3 +106,49 @@ fn legacy_backup_and_disabled_source_survive_full_sync() {
     assert_eq!(fs::read_dir(snapshots).unwrap().count(), 1);
     assert_eq!(fs::read(saved).unwrap(), b"legacy bytes");
 }
+
+#[test]
+fn inbox_recovers_claims_updates_search_and_keeps_invalid_deliveries() {
+    let root = tempdir().unwrap();
+    let home = root.path();
+    let db = home.join("out.sqlite");
+    let inbox = home.join("shiyi/inbox");
+    let pending = inbox.join(".processing");
+    fs::create_dir_all(&pending).unwrap();
+    let name = "example.shiyi.json";
+    let old = serde_json::json!({"source":"custom", "id":"a/%25", "messages":[{"role":"user","content":"old wording"}]});
+    let mut latest = old.clone();
+    latest["messages"][0]["content"] = "searchable replacement".into();
+    fs::write(pending.join(name), old.to_string()).unwrap();
+    fs::write(inbox.join(name), latest.to_string()).unwrap();
+    let initial = sync(home, &db, false);
+    assert!(
+        initial.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initial.stderr)
+    );
+    let conn = Connection::open(&db).unwrap();
+    let scalar = |sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(
+        scalar("SELECT count(*) FROM sessions WHERE id='custom:a/%25'"),
+        1
+    );
+    assert_eq!(
+        scalar("SELECT count(*) FROM sessions_fts WHERE sessions_fts MATCH 'replacement'"),
+        1
+    );
+    assert_eq!(fs::read_dir(inbox.join("imported")).unwrap().count(), 2);
+    let mut invalid = latest.clone();
+    invalid["messages"][0]["role"] = "unexpected".into();
+    fs::write(inbox.join(name), invalid.to_string()).unwrap();
+    let failure = sync(home, &db, false);
+    assert!(!failure.status.success());
+    assert!(
+        String::from_utf8_lossy(&failure.stderr).contains("example.shiyi.json: messages[0].role")
+    );
+    assert!(inbox.join(name).exists());
+    fs::write(inbox.join(name), latest.to_string()).unwrap();
+    assert!(sync(home, &db, false).status.success());
+    assert_eq!(scalar("SELECT count(*) FROM messages"), 1);
+    assert_eq!(scalar("SELECT count(*) FROM session_revisions"), 1);
+}

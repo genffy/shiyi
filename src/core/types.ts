@@ -1,16 +1,6 @@
-/** all supported session sources */
-export type SourceId =
-  | 'claude-code'
-  | 'codex'
-  | 'gemini-cli'
-  | 'antigravity'
-  | 'zcode'
-  | 'chatgpt'
-  | 'gemini-web'
-  | 'kimi'
-  | 'grok';
+export type SourceId = string;
 
-export const SOURCE_LABELS: Record<SourceId, string> = {
+export const SOURCE_LABELS: Record<string, string> = Object.assign(Object.create(null), {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   'gemini-cli': 'Gemini CLI',
@@ -20,7 +10,7 @@ export const SOURCE_LABELS: Record<SourceId, string> = {
   'gemini-web': 'Gemini',
   kimi: 'Kimi',
   grok: 'Grok',
-};
+});
 
 export interface ToolCallBrief {
   /** tool name, e.g. Edit / Bash / WebSearch */

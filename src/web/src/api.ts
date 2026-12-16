@@ -1,6 +1,6 @@
-export type SourceId = 'claude-code' | 'codex' | 'gemini-cli' | 'antigravity' | 'zcode' | 'chatgpt' | 'gemini-web' | 'kimi' | 'grok';
+export type SourceId = string;
 
-export const SOURCE_LABELS: Record<SourceId, string> = {
+export const SOURCE_LABELS: Record<SourceId, string> = Object.assign(Object.create(null), {
   'claude-code': 'Claude',
   codex: 'Codex',
   'gemini-cli': 'Gemini CLI',
@@ -10,9 +10,9 @@ export const SOURCE_LABELS: Record<SourceId, string> = {
   'gemini-web': 'Gemini',
   kimi: 'Kimi',
   grok: 'Grok',
-};
+});
 
-export const SOURCE_COLORS: Record<SourceId, string> = {
+export const SOURCE_COLORS: Record<SourceId, string> = Object.assign(Object.create(null), {
   'claude-code': '#c96442',
   codex: '#7c5cfc',
   'gemini-cli': '#4285f4',
@@ -22,7 +22,7 @@ export const SOURCE_COLORS: Record<SourceId, string> = {
   'gemini-web': '#4285f4',
   kimi: '#e0413f',
   grok: '#3f3f46',
-};
+});
 
 export interface ToolCall {
   name: string;
