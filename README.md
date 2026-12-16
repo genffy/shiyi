@@ -8,7 +8,7 @@ Imported sessions are stored on your machine (`~/.shiyi/shiyi.db`, SQLite + FTS5
 
 ![shiyi session browser preview (conversation content redacted)](./docs/images/preview.png)
 
-The screenshot uses synthetic sessions and Privacy Preview. Toggle **隐私预览** in the web UI, or open `http://127.0.0.1:7420/?privacy=1`, to replace session text, dates and counts with placeholders before taking a screenshot. This changes the rendered view only; it is not access control.
+The screenshot uses synthetic sessions and Privacy Preview. Toggle **隐私预览** in the web UI, or open `http://127.0.0.1:7420/?privacy=1`, to replace session text, dates and counts with placeholders before taking a screenshot. Preview links open the redacted view. The selected session stays in the current tab’s memory. Local API access is unaffected.
 
 ## Quick start
 

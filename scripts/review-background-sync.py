@@ -75,7 +75,7 @@ def main():
         CREATE TABLE part(id TEXT PRIMARY KEY,message_id,session_id,data,time_created,sequence);
         INSERT INTO session VALUES('review','SQLite case','/fixture',1700000000000,1700000000000,NULL);
     """)
-    env = dict(os.environ, SHIYI_HOME=str(out / "data"))
+    env = dict(os.environ, SHIYI_HOME=str(out / "data"), SHIYI_INBOX=str(out / "data/inbox"))
     command = [str(binary), "--db", str(db), "--source-home", str(home)]
     evidence = {"started": now(), "commit": subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(), "machine": platform.machine(),

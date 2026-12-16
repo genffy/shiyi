@@ -22,7 +22,7 @@ it('imports one transcript per session and watches subsequent revisions', async 
     row(1, 'VIEW_FILE', 'tool output') + row(2, 'PLANNER_RESPONSE', 'draft') +
     row(2, 'PLANNER_RESPONSE', 'Done', { thinking: 'Investigating', tool_calls: [{ name: 'view_file', args: { AbsolutePath: '/test' } }] })
   );
-  const adapter = new AntigravityAdapter([root]);
+  const adapter = new AntigravityAdapter([root], path.join(tmp, 'backups'));
   const db = new ShiYiDb(':memory:');
   const watcher = startWatcher(db, [adapter]);
   try {

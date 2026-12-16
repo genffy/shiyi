@@ -11,7 +11,12 @@ export function readLocation() {
 
 export function locationUrl(state: ReturnType<typeof readLocation>) {
   const url = new URL(window.location.href);
-  const params = { source: state.source, session: state.selected, revision: state.selected && state.revision, privacy: state.privacy ? '1' : null };
+  if (state.privacy) {
+    url.search = '?privacy=1';
+    url.hash = '';
+    return url.href;
+  }
+  const params = { source: state.source, session: state.selected, revision: state.selected && state.revision, privacy: null };
   for (const [name, value] of Object.entries(params)) {
     if (value) url.searchParams.set(name, value);
     else url.searchParams.delete(name);

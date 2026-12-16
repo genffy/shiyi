@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Markdown, MessageContent } from './MessageContent.js';
 import { locationUrl, readLocation } from './session-location.js';
 import {
@@ -20,11 +20,11 @@ import {
 
 const PAGE_SIZE = 50;
 
-function SourceBadge({ source }: { source: SourceId }) {
+function SourceBadge({ source, privacy }: { source: SourceId; privacy: boolean }) {
   const color = SOURCE_COLORS[source] ?? '#888';
   return (
     <span className="badge" style={{ color, borderColor: color + '55', background: color + '14' }}>
-      {SOURCE_LABELS[source] ?? source}
+      {SOURCE_LABELS[source] ?? (privacy ? '其他来源' : source)}
     </span>
   );
 }
@@ -62,7 +62,7 @@ function SessionItem({
       onClick();
     }}>
       <div className="session-item-head">
-        <SourceBadge source={s.source} />
+        <SourceBadge source={s.source} privacy={privacy} />
         <OriginStatus value={s.origin_status} />
         <span className="session-item-date">{privacy ? <span className="redacted redacted-date" aria-label="日期已隐藏" /> : fmtDate(s.started_at).slice(0, 10)}</span>
       </div>
@@ -136,7 +136,7 @@ function Thinking({ text, privacy }: { text: string | null; privacy: boolean }) 
   );
 }
 
-function ShareLink() {
+function ShareLink({ privacy }: { privacy: boolean }) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
   useEffect(() => {
     if (status !== 'copied') return;
@@ -152,8 +152,8 @@ function ShareLink() {
     }
   };
   return <div className="share-link">
-    <button className="text-action" onClick={copy}>{status === 'copied' ? '已复制' : '复制会话链接'}</button>
-    {status === 'manual' && <input aria-label="可复制的会话链接" readOnly value={window.location.href}
+    <button className="text-action" onClick={copy}>{status === 'copied' ? '已复制' : privacy ? '复制预览链接' : '复制会话链接'}</button>
+    {status === 'manual' && <input aria-label={privacy ? '可复制的预览链接' : '可复制的会话链接'} readOnly value={window.location.href}
       ref={input => { input?.select(); }} />}
   </div>;
 }
@@ -168,7 +168,7 @@ function Detail({ detail, loading, error, privacy, revision, onRevision }: { det
       <div className="detail-header">
         <h1>{privacy ? <span className="redacted redacted-heading" aria-label="标题已隐藏" /> : session.title}</h1>
         <div className="detail-meta">
-          <SourceBadge source={session.source} />
+          <SourceBadge source={session.source} privacy={privacy} />
           <OriginStatus value={session.origin_status} />
           {!!detail.revisions?.length && <label>会话版本 <select value={revision} onChange={(event) => onRevision(event.target.value)}>
             <option value="">当前版本</option>
@@ -179,7 +179,7 @@ function Detail({ detail, loading, error, privacy, revision, onRevision }: { det
             {privacy ? <span className="redacted redacted-detail-date" aria-label="日期已隐藏" /> : `${fmtDate(session.started_at)} ~ ${fmtDate(session.ended_at)}`}
           </span>
           <span><PrivateNumber value={messages.length} privacy={privacy} /> 条消息</span>
-          <ShareLink />
+          <ShareLink privacy={privacy} />
         </div>
       </div>
       <div className="detail-messages">
@@ -243,11 +243,17 @@ function ZcodeAnalysis({ data, privacy }: { data: SourceAnalytics; privacy: bool
 export default function App() {
   const [location, setLocation] = useState(readLocation);
   const { privacy, source, selected, revision } = location;
+  // Older preview links may carry a selection. Keep it in memory and scrub the address before paint.
+  useLayoutEffect(() => {
+    if (location.privacy) {
+      const href = locationUrl(location);
+      if (href !== window.location.href) window.history.replaceState(null, '', href);
+    }
+  }, [location]);
   const navigate = (patch: Partial<typeof location>, replace = false) => {
-    const next = { ...readLocation(), ...patch };
+    const next = { ...location, ...patch };
     const href = locationUrl(next);
-    if (href === window.location.href) return;
-    window.history[replace ? 'replaceState' : 'pushState'](null, '', href);
+    if (href !== window.location.href) window.history[replace ? 'replaceState' : 'pushState'](null, '', href);
     setLocation(next);
   };
   const selectSource = (source: SourceId | null) => navigate({ source, selected: null, revision: '' });
@@ -410,7 +416,7 @@ export default function App() {
             style={source === s ? { borderColor: SOURCE_COLORS[s] ?? '#d0d0cb', color: SOURCE_COLORS[s] ?? '#fff' } : undefined}
             onClick={() => selectSource(source === s ? null : s)}
           >
-            {label} <PrivateNumber value={count} privacy={privacy} />
+            {privacy && !SOURCE_LABELS[s] ? '其他来源' : label} <PrivateNumber value={count} privacy={privacy} />
           </button>
         ))}
       </div>
@@ -421,7 +427,7 @@ export default function App() {
         <aside className="list">
           {visibleItems.length === 0 && !listLoading && (
             <div className="list-empty">
-              {q ? `没有匹配「${q}」的会话` : stats?.total ? '该来源暂无会话' : '还没有数据，点击右上角「同步」或运行 shiyi sync'}
+              {q ? (privacy ? '没有匹配的会话' : `没有匹配「${q}」的会话`) : stats?.total ? '该来源暂无会话' : '还没有数据，点击右上角「同步」或运行 shiyi sync'}
             </div>
           )}
           {visibleItems.map((s) => (

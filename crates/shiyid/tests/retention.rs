@@ -9,7 +9,8 @@ fn sync(home: &Path, db: &Path, full: bool) -> std::process::Output {
         .arg(db)
         .arg("--source-home")
         .arg(home)
-        .env("SHIYI_HOME", home.join("shiyi"));
+        .env("SHIYI_HOME", home.join("shiyi"))
+        .env("SHIYI_INBOX", home.join("shiyi/inbox"));
     if full {
         cmd.arg("--full");
     }
